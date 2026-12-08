@@ -12,3 +12,23 @@ jobs:
           node-version: '22'
       - run: node --check src/safari-bridge.user.js
       - run: node --test tests/security.test.cjs
+      - run: python3 tests/builder_test.py
+      - run: npm install --no-save --ignore-scripts --package-lock=false playwright-core@1.55.0
+      - run: node tests/browser.cjs
+        env:
+          CHROME_BIN: /usr/bin/google-chrome
+      - uses: actions/upload-artifact@v4
+        with:
+          name: public-source
+          path: |
+            src/
+            sql/
+            tools/
+            tests/
+            docs/
+            README.md
+            SECURITY.md
+            CHANGELOG.md
+            CONTRIBUTING.md
+            LICENSE
+          retention-days: 7
