@@ -46,3 +46,9 @@ Use one short prompt in the new conversation:
 Generate a command UUID before inserting; keep it in the checkpoint. If the insert times out, query that ID before considering a retry. Use ON CONFLICT (id) DO NOTHING for the same logical command and check that the stored session, action and target match. Do not generate a new ID simply because the response was lost. Do not retry an expired or uncertain write automatically.
 
 Keep tool output small: request only the session/command IDs and statuses needed to proceed; fetch a bounded result only when relevant. Group independent read-only observations in a single operator turn, not an unrestricted batch of writes. The controller is still turn-based and does not run while the model is unavailable.
+
+## Multi-tab continuation
+
+Each connected document has its own session UUID, shown in the v0.7.1 panel. Two tabs on the same URL may therefore have different sessions. Use the explicit session UUID, device and target to select a queue; never select a session by URL alone. The inventory in recovery.sql reports pending commands, receipts and new-tab requests, not the list of actual Safari tabs. Heartbeat freshness does not establish visibility. The paired device is the RLS trust boundary; per-session routing is enforced by the official client and operator queries, not isolation from a compromised pairing token.
+
+For a new conversation, keep the exact session UUID and command UUIDs, plus the approved URL and next intended step. Reconcile the existing rows before sending anything else. A new page still requires explicit local consent. If a new-tab request is recorded, verify that the destination actually opened before creating another request; an independently consented destination session is evidence of arrival but does not uniquely prove which request opened it.
