@@ -38,10 +38,10 @@ reset role;
 insert into public.safari_commands_v06(id,session_id,action,target) values
 ('88888888-8888-4888-8888-888888888888','77777777-7777-4777-8777-777777777777','read_title','https://example.org/');
 set local role anon;
-do $ begin
+do $multi$ begin
 if (select count(id) from public.safari_commands_v06 where session_id='33333333-3333-4333-8333-333333333333')<>0 then raise exception 'closed tab leaked';end if;
 if (select count(id) from public.safari_commands_v06 where session_id='77777777-7777-4777-8777-777777777777')<>1 then raise exception 'second tab unavailable';end if;
-end $;
+end $multi$;
 reset role;
 \ir ../sql/recovery.sql
 select 'PASS second same-URL session, closed-session routing and recovery inventory';
