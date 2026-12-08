@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name iPhoneBrowserUse — approval-only public page assistant
 // @namespace safari-bridge.local
-// @version 0.6.1
+// @version 0.6.2
 // @description Connect an approved public page to a bounded interactive session. No automatic submissions.
 // @match https://example.org/*
 // @grant GM.xmlHttpRequest
@@ -19,10 +19,11 @@
   const DYNAMIC = false; // Installer may explicitly opt into per-page activation.
   const ACTIONS = new Set(['read_title','read_headings','read_links','inspect_forms','read_page','inspect_fields','fill_field','fill_batch','verify_fields','navigate']);
   const clean = s => String(s || '').replace(/\s+/g,' ').trim().slice(0,200);
+  const privateHost = h => /(?:^|\.)(?:chatgpt\.com|chat\.openai\.com)$/i.test(h);
   function eligibleURL(raw) {
     try {
       const u=new URL(raw);
-      if(u.protocol!=='https:'||u.username||u.password||u.port||u.search||u.hash||!u.hostname.includes('.')||/^[\d.]+$/.test(u.hostname)||u.hostname.includes(':')||/(?:^|\.)(?:local|localhost|internal|onion|test|invalid)$/.test(u.hostname))return null;
+      if(privateHost(u.hostname)||u.protocol!=='https:'||u.username||u.password||u.port||u.search||u.hash||!u.hostname.includes('.')||/^[\d.]+$/.test(u.hostname)||u.hostname.includes(':')||/(?:^|\.)(?:local|localhost|internal|onion|test|invalid)$/.test(u.hostname))return null;
       if(!/^\/[-A-Za-z0-9/_]*$/.test(u.pathname))return null;
       if(/(?:^|[.-])(?:mail|webmail|bank|payment|payments|auth|accounts|login|wallet|admin|dashboard)(?:[.-]|$)/i.test(u.hostname)||/(?:^|\/)(?:login|signin|sign-in|signup|register|account|accounts|auth|oauth|admin|dashboard|checkout|payment|payments|wallet|settings|profile|inbox|messages|password|reset|billing)(?:\/|$)/i.test(decodeURIComponent(u.pathname)))return null;
       return u.origin+u.pathname;
@@ -184,21 +185,31 @@
   const AUTO=new Set(['read_title','read_headings','read_links','read_page','inspect_forms','inspect_fields']);
   const uuid=()=>crypto.randomUUID();
   const page=()=>eligibleURL(location.href)===location.href?location.href:null;
-  if(window.top!==window.self||!page()||(!DYNAMIC&&!ALLOWED.has(page()))||document.getElementById('iphone-browser-use-v060'))return;
+  const knownOrigin=()=>{try{return [...ALLOWED].some(u=>new URL(u).origin===location.origin);}catch{return false;}};
+  function connectionBlock(){
+    if(!page())return 'URL not eligible. Open the exact approved HTTPS URL without a query or fragment.';
+    if(!DYNAMIC&&!ALLOWED.has(page()))return 'URL is not in this installer allowlist.';
+    if(document.visibilityState!=='visible')return 'Safari reports this tab is not visible. Return to the tab and try again.';
+    const state=pageState(document);
+    if(state==='challenge')return 'Verification page detected. No connection attempted.';
+    if(state==='sensitive_form')return 'Password or one-time-code field detected. No connection attempted.';
+    return '';
+  }
+  if(window.top!==window.self||privateHost(location.hostname)||(!page()&&!knownOrigin())||(!DYNAMIC&&!ALLOWED.has(page())&&!knownOrigin())||document.getElementById('iphone-browser-use-v060'))return;
   if(!/^[a-f0-9]{64}$/.test(PAIR)||!KEY.startsWith('sb_publishable_'))return;
   const host=document.createElement('div');host.id='iphone-browser-use-v060';
   host.style.cssText='position:fixed!important;bottom:calc(8px + env(safe-area-inset-bottom, 0px))!important;right:8px!important;width:min(310px,calc(100vw - 16px))!important;z-index:2147483647!important';
   const shadow=host.attachShadow({mode:'closed'}),panel=document.createElement('section');
   panel.style.cssText='background:#152b22;color:white;border-radius:12px;padding:10px;font:14px/1.4 system-ui;max-height:60vh;overflow:auto;box-shadow:0 4px 20px #0005';
-  const title=document.createElement('strong');title.textContent='iPhoneBrowserUse 0.6.1';
+  const title=document.createElement('strong');title.textContent='iPhoneBrowserUse 0.6.2';
   const message=document.createElement('div');message.setAttribute('role','status');message.style.cssText='margin:6px 0;overflow-wrap:anywhere';
   const preview=document.createElement('pre');preview.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;max-height:130px;overflow:auto;font:12px monospace';
   const mk=t=>{const b=document.createElement('button');b.textContent=t;b.style.cssText='display:block;width:100%;min-height:44px;margin-top:6px;border:0;border-radius:8px;background:#e0f7e7;color:#123324;font:600 14px system-ui;touch-action:manipulation';return b;};
   const start=mk('Connect & allow public reads'),approve=mk('Approve exact action'),skip=mk('Skip action'),stop=mk('Disconnect'),fold=mk('Minimize');
   const style=document.createElement('style');style.textContent='[hidden]{display:none!important}button:disabled{opacity:.5}';
-  panel.append(title,message,preview,start,approve,skip,stop,fold);shadow.append(style,panel);document.body.append(host);
+  panel.append(title,message,preview,start,approve,skip,stop,fold);shadow.append(style,panel);document.documentElement.append(host);
   approve.hidden=skip.hidden=stop.hidden=true;preview.hidden=true;
-  message.textContent='Allow automatic read-only results on this exact public page for up to 10 minutes. Drafts and navigation require approval.';
+  message.textContent=connectionBlock()||'Allow automatic read-only results on this exact public page for up to 10 minutes. Drafts and navigation require approval.';
   let active=null,epoch=0,busy=false,timer=null,socket=null,heartbeat=null,joined=false,lastFetch=0,pending=null,closed=false,folded=false,seq=0,joinTimer=null,heartbeatRef=null,failures=0;
   const inFlight=new Set();
   function abortRequests(){for(const req of inFlight)try{req.abort?.();}catch{}inFlight.clear();}
@@ -293,7 +304,7 @@
   }
   start.addEventListener('click',async ev=>{
     if(!ev.isTrusted||active||busy||closed)return;
-    const target=page();if(!target||pageState(document)!=='ready'||document.visibilityState!=='visible'){message.textContent='Open a public page, not a verification or login page.';return;}
+    const blocked=connectionBlock();if(blocked){message.textContent=blocked;return;}const target=page();
     if(typeof GM==='undefined'||typeof GM.xmlHttpRequest!=='function'){message.textContent='Userscripts network permission unavailable.';return;}
     start.disabled=true;busy=true;failures=0;const e=++epoch,id=uuid();
     try{
@@ -303,7 +314,7 @@
       if(!Number.isFinite(active.until)||active.until<=Date.now()||active.until>Date.now()+610000)throw Error('Invalid session expiry');
       start.hidden=true;stop.hidden=false;message.textContent='Connected. Send commands from ChatGPT; public reads are automatic.';
       connectSocket(e);
-    }catch(err){if(e===epoch){active=null;closeSocket();message.textContent='Connect failed: '+clean(err.message)+'. Ask the operator to approve this exact URL.';}}
+    }catch(err){if(e===epoch){active=null;closeSocket();message.textContent='Connect failed: '+clean(err.message)+ (/\(23503\)/.test(err.message)?'. Exact URL or device registration was not found.':'. No session established; retry only on the approved public page.');}}
     finally{busy=false;start.disabled=false;if(valid(e))schedule(e,0);}
   });
   approve.addEventListener('click',async ev=>{
