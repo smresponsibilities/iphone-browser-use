@@ -1,10 +1,10 @@
 # iPhoneBrowserUse
 
-Let ChatGPT read approved pages in your real iPhone Safari browser. No Mac, PC, rented browser or separate model API key.
+Use ChatGPT to read public pages and prepare project listings in Safari on your iPhone. No Mac, PC, rented browser or separate model API key.
 
 I started this because I wanted to submit and verify project listings from my iPhone without paying a browser automation provider. The first working version sent a page title from Safari back to ChatGPT through Supabase. The next one returned links from the same page.
 
-**Status:** experimental, approval-based browser bridge. Reading page titles and links has been tested on a physical iPhone. v0.5 adds an experimental one-field draft insertion workflow for approved public project-listing pages. No automatic clicking or submission. v0.5 has not yet been tested on a physical iPhone.
+**Status:** experimental, approval-based browser bridge. Title, link and page-text receipts have been verified on a physical iPhone, including receipts from external domains. Draft insertion is experimental; v0.5 supports up to four eligible fields per approval. No automatic clicking or submission. v0.5 has not yet been tested on a physical iPhone.
 
 ## How it works
 
@@ -34,9 +34,11 @@ Safari stays on your phone. Supabase holds short-lived commands and their result
 | `read_page` | Up to 25 bounded visible public text blocks |
 | `inspect_fields` | Labels and positions of eligible project metadata fields |
 | `fill_field` | One explicitly approved draft in an empty field; no input/change events or submit |
+| `fill_batch` | Up to four approved drafts in distinct empty fields |
+| `verify_fields` | Local draft match or occupancy status, without returning existing values |
 | `navigate` | Approval receipt for an exact approved destination |
 
-v0.5 preserves command selection, cancellation and preview rechecks. It uses a new table so existing v0.2/v0.3 installs do not lose their receipts. Navigation approval does not prove the destination loaded.
+v0.5 preserves command selection, cancellation and preview rechecks. It uses a new table so existing v0.2/v0.3/v0.4 installs do not lose their receipts. Navigation approval does not prove the destination loaded.
 
 ## Set up on an iPhone
 
@@ -101,7 +103,7 @@ node --check src/safari-bridge.user.js
 node --test tests/security.test.cjs
 ```
 
-The checked-in tests exercise the command validator, URL handling, expiry, replay rejection, bounded results, preview changes and form inspection. They do not replace real Safari tests or database policy tests. Title and link round trips were verified on a physical iPhone in earlier versions.
+The CI suite runs Node tests, installer checks, PostgreSQL permission tests and Chromium touch-driven scenarios with a simulated relay. These do not substitute for physical Safari testing. See the [public test run](https://github.com/smresponsibilities/iphone-browser-use/actions/runs/48108165335) and [device checklist](docs/device-checklist.md).
 
 ## Author
 
