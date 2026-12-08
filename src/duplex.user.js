@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name iPhoneBrowserUse — approval-only public page assistant
 // @namespace safari-bridge.local
-// @version 0.6.2
+// @version 0.6.3
 // @description Connect an approved public page to a bounded interactive session. No automatic submissions.
 // @match https://example.org/*
 // @grant GM.xmlHttpRequest
@@ -186,8 +186,25 @@
   const uuid=()=>crypto.randomUUID();
   const page=()=>eligibleURL(location.href)===location.href?location.href:null;
   const knownOrigin=()=>{try{return [...ALLOWED].some(u=>new URL(u).origin===location.origin);}catch{return false;}};
+  // Recovery is navigation only, never authorization to read a decorated URL.
+  function cleanDestination(raw){
+    try{
+      const u=new URL(raw);
+      if(u.protocol!=='https:'||u.username||u.password||u.port||privateHost(u.hostname))return null;
+      const path=u.origin+u.pathname;
+      const candidates=[path];
+      if(u.pathname.endsWith('/index.html'))candidates.push(path.slice(0,-10));
+      else if(!u.pathname.endsWith('/'))candidates.push(path+'/');
+      return candidates.find(x=>x!==u.href&&ALLOWED.has(x)&&eligibleURL(x)===x)||null;
+    }catch{return null;}
+  }
+  function urlBlock(){
+    try{const u=new URL(location.href);if(u.search&&u.hash)return 'URL has query parameters and a fragment.';if(u.search)return 'URL has query parameters.';if(u.hash)return 'URL has a fragment.';if(eligibleURL(location.href)!==location.href)return 'URL path or format is not eligible.';}catch{}
+    return 'URL not eligible.';
+  }
   function connectionBlock(){
-    if(!page())return 'URL not eligible. Open the exact approved HTTPS URL without a query or fragment.';
+    if(!page())return urlBlock()+' Use the exact approved public page.';
+    if(!ALLOWED.has(page())&&cleanDestination(location.href))return 'Use the approved URL shown by the recovery button.';
     if(!DYNAMIC&&!ALLOWED.has(page()))return 'URL is not in this installer allowlist.';
     if(document.visibilityState!=='visible')return 'Safari reports this tab is not visible. Return to the tab and try again.';
     const state=pageState(document);
@@ -201,14 +218,15 @@
   host.style.cssText='position:fixed!important;bottom:calc(8px + env(safe-area-inset-bottom, 0px))!important;right:8px!important;width:min(310px,calc(100vw - 16px))!important;z-index:2147483647!important';
   const shadow=host.attachShadow({mode:'closed'}),panel=document.createElement('section');
   panel.style.cssText='background:#152b22;color:white;border-radius:12px;padding:10px;font:14px/1.4 system-ui;max-height:60vh;overflow:auto;box-shadow:0 4px 20px #0005';
-  const title=document.createElement('strong');title.textContent='iPhoneBrowserUse 0.6.2';
+  const title=document.createElement('strong');title.textContent='iPhoneBrowserUse 0.6.3';
   const message=document.createElement('div');message.setAttribute('role','status');message.style.cssText='margin:6px 0;overflow-wrap:anywhere';
   const preview=document.createElement('pre');preview.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;max-height:130px;overflow:auto;font:12px monospace';
   const mk=t=>{const b=document.createElement('button');b.textContent=t;b.style.cssText='display:block;width:100%;min-height:44px;margin-top:6px;border:0;border-radius:8px;background:#e0f7e7;color:#123324;font:600 14px system-ui;touch-action:manipulation';return b;};
-  const start=mk('Connect & allow public reads'),approve=mk('Approve exact action'),skip=mk('Skip action'),stop=mk('Disconnect'),fold=mk('Minimize');
+  const start=mk('Connect & allow public reads'),approve=mk('Approve exact action'),skip=mk('Skip action'),stop=mk('Disconnect'),fold=mk('Minimize'),reopen=mk('Open clean approved URL');
   const style=document.createElement('style');style.textContent='[hidden]{display:none!important}button:disabled{opacity:.5}';
-  panel.append(title,message,preview,start,approve,skip,stop,fold);shadow.append(style,panel);document.documentElement.append(host);
+  panel.append(title,message,preview,start,reopen,approve,skip,stop,fold);shadow.append(style,panel);document.documentElement.append(host);
   approve.hidden=skip.hidden=stop.hidden=true;preview.hidden=true;
+  reopen.hidden=!cleanDestination(location.href)||!!page()&&ALLOWED.has(page());
   message.textContent=connectionBlock()||'Allow automatic read-only results on this exact public page for up to 10 minutes. Drafts and navigation require approval.';
   let active=null,epoch=0,busy=false,timer=null,socket=null,heartbeat=null,joined=false,lastFetch=0,pending=null,closed=false,folded=false,seq=0,joinTimer=null,heartbeatRef=null,failures=0;
   const inFlight=new Set();
@@ -302,9 +320,13 @@
     const prior=active;epoch++;active=null;abortRequests();clearTimeout(timer);closeSocket();clearAction();draftHistory.clear();start.hidden=false;start.disabled=false;stop.hidden=true;message.textContent=reason;
     if(prior)try{await api('PATCH','/safari_sessions_v06?id=eq.'+prior.id+'&state=eq.active&select=id',{state:'closed'});}catch{}
   }
+  reopen.addEventListener('click',ev=>{
+    if(!ev.isTrusted||active||busy||closed||document.visibilityState!=='visible'||pageState(document)!=='ready')return;
+    const dest=cleanDestination(location.href);if(dest)location.assign(dest);
+  });
   start.addEventListener('click',async ev=>{
     if(!ev.isTrusted||active||busy||closed)return;
-    const blocked=connectionBlock();if(blocked){message.textContent=blocked;return;}const target=page();
+    const blocked=connectionBlock();if(blocked){message.textContent=blocked;reopen.hidden=!cleanDestination(location.href);return;}const target=page();
     if(typeof GM==='undefined'||typeof GM.xmlHttpRequest!=='function'){message.textContent='Userscripts network permission unavailable.';return;}
     start.disabled=true;busy=true;failures=0;const e=++epoch,id=uuid();
     try{
@@ -312,7 +334,7 @@
       if(e!==epoch||closed||page()!==target||document.visibilityState!=='visible'||rows.length!==1||rows[0].id!==id){try{await api('PATCH','/safari_sessions_v06?id=eq.'+id+'&state=eq.active&select=id',{state:'closed'});}catch{}throw Error('Session could not be opened');}
       ALLOWED.add(target);active={id,target,until:Date.parse(rows[0].expires_at)};
       if(!Number.isFinite(active.until)||active.until<=Date.now()||active.until>Date.now()+610000)throw Error('Invalid session expiry');
-      start.hidden=true;stop.hidden=false;message.textContent='Connected. Send commands from ChatGPT; public reads are automatic.';
+      start.hidden=true;reopen.hidden=true;stop.hidden=false;message.textContent='Connected. Send commands from ChatGPT; public reads are automatic.';
       connectSocket(e);
     }catch(err){if(e===epoch){active=null;closeSocket();message.textContent='Connect failed: '+clean(err.message)+ (/\(23503\)/.test(err.message)?'. Exact URL or device registration was not found.':'. No session established; retry only on the approved public page.');}}
     finally{busy=false;start.disabled=false;if(valid(e))schedule(e,0);}
@@ -336,7 +358,7 @@
     if(!ev.isTrusted||busy||!pending||folded)return;const p=pending;busy=true;try{await receipt(p.e,p.c,{status:'declined'});}catch{}finally{busy=false;clearAction();if(active)schedule(epoch,0);}
   });
   stop.addEventListener('click',ev=>{if(ev.isTrusted)disconnect('Disconnected.');});
-  fold.addEventListener('click',ev=>{if(!ev.isTrusted)return;folded=!folded;message.hidden=folded;preview.hidden=folded||!pending;approve.hidden=skip.hidden=folded||!pending;start.hidden=folded||!!active;stop.hidden=!active;fold.textContent=folded?'Open bridge':'Minimize';});
+  fold.addEventListener('click',ev=>{if(!ev.isTrusted)return;folded=!folded;message.hidden=folded;preview.hidden=folded||!pending;approve.hidden=skip.hidden=folded||!pending;start.hidden=folded||!!active;reopen.hidden=folded||!!active||!cleanDestination(location.href);stop.hidden=!active;fold.textContent=folded?'Open bridge':'Minimize';});
   document.addEventListener('visibilitychange',()=>{
     if(!active)return;
     if(document.visibilityState!=='visible'){clearTimeout(timer);closeSocket();clearAction();epoch++;abortRequests();message.textContent='Paused while Safari is hidden.';}
