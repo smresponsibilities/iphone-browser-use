@@ -23,6 +23,7 @@
     try {
       const u=new URL(raw);
       if(u.protocol!=='https:'||u.username||u.password||u.port||u.search||u.hash||!u.hostname.includes('.')||/^[\d.]+$/.test(u.hostname)||u.hostname.includes(':')||/(?:^|\.)(?:local|localhost|internal|onion|test|invalid)$/.test(u.hostname))return null;
+      if(!/^\/[-A-Za-z0-9/_]*$/.test(u.pathname))return null;
       if(/(?:^|[.-])(?:mail|webmail|bank|payment|payments|auth|accounts|login|wallet|admin|dashboard)(?:[.-]|$)/i.test(u.hostname)||/(?:^|\/)(?:login|signin|sign-in|signup|register|account|accounts|auth|oauth|admin|dashboard|checkout|payment|payments|wallet|settings|profile|inbox|messages|password|reset|billing)(?:\/|$)/i.test(decodeURIComponent(u.pathname)))return null;
       return u.origin+u.pathname;
     }catch{return null;}
@@ -129,7 +130,8 @@
     const state=pageState(doc);
     if(state!=='ready')return {status:state,fields:[]};
     const fields=inspectFields(doc);
-    return {status:fields.length?'ready':doc.forms.length?'unsupported_fields':'no_eligible_fields',fields};
+    const nativeControls=doc.querySelectorAll?.('input,textarea,select').length??0;
+    return {status:fields.length?'ready':doc.forms.length||nativeControls?'unsupported_fields':'no_eligible_fields',fields,forms:Math.min(doc.forms.length,100),nativeControls:Math.min(nativeControls,500)};
   }
   const draftHistory=new Map();
   function verifyFields(cmd,doc) {
@@ -163,7 +165,7 @@
     if(state!=='ready'){if(isDraft(cmd))throw new Error('Page requires manual attention. No draft inserted.');return {status:state};}
     switch(cmd.action) {
       case 'read_title': return {title:clean(doc.title)};
-      case 'read_headings': return {headings:[...doc.querySelectorAll('main h1,main h2,main h3,body > h1,body > h2')].filter(e=>!e.closest('form,[contenteditable],[hidden]')).slice(0,20).map(e=>clean(e.textContent))};
+      case 'read_headings': return {headings:[...doc.querySelectorAll('main h1,main h2,main h3,body > h1,body > h2')].filter(e=>visible(e,doc)&&!e.closest('form,[contenteditable],[hidden],dialog,[role="dialog"]')).slice(0,20).map(e=>clean(e.textContent))};
       case 'read_links': return {links:[...new Set([...doc.querySelectorAll('main a[href],body > a[href]')].slice(0,150).map(a=>linkOrigin(a.getAttribute('href'),current)).filter(Boolean))].slice(0,40)};
       case 'inspect_forms': return {forms:[...doc.forms].slice(0,10).map(f=>({fields:[...f.elements].slice(0,40).map(e=>String(e.type||'').toLowerCase()).filter(t=>['text','email','url','search','tel','number','textarea','select-one','select-multiple','checkbox','radio','submit','button'].includes(t))}))};
       case 'read_page': return pageText(doc);
@@ -228,7 +230,7 @@
     try {
       if(typeof GM==='undefined'||typeof GM.xmlHttpRequest!=='function')throw new Error('Userscripts network permission unavailable');
       const current=currentPage();if(!current)throw new Error('Page not approved');
-      const rows=await request('GET','?select=id,action,target,expires_at,payload,result&result=is.null&or=(target.eq.'+encodeURIComponent(current)+',action.eq.navigate)&order=created_at.asc&limit=20');if(halted)return;
+      const rows=await request('GET','?select=id,action,target,expires_at,payload,result&result=is.null&or=(target.eq.'+encodeURIComponent('"'+current+'"')+',and(action.eq.navigate,payload->>from.eq.'+encodeURIComponent('"'+current+'"')+'))&order=created_at.asc&limit=20');if(halted)return;
       candidates=selectCommands(rows,current);if(!candidates.length){msg.textContent='No valid command for this page. Ask ChatGPT to queue one.';return;}
       list.replaceChildren();candidates.forEach((cmd,i)=>{const option=document.createElement('option');option.value=String(i);option.textContent=cmd.action+' · '+cmd.target;list.append(option);});list.value='0';list.hidden=candidates.length<2;if(candidates[0].action==='inspect_fields')await waitForFields(document);if(!halted)showCandidate(0);
     }catch(err){if(!halted)msg.textContent='Check failed: '+clean(err.message);}finally{busy=false;if(!halted){check.disabled=!!lockedPage&&!ALLOWED.has(lockedPage);list.disabled=false;}}

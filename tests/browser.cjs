@@ -70,5 +70,26 @@ const fill=()=>make('fill_field',{form:0,field:0,label:'Project website',type:'u
     assert.equal(await page.locator('#iphone-browser-use-v050').count(),0);
     assert.equal((await count()).patches,4);
     console.log('PASS stop cancels pending local preview');
+    const dynamic=await browser.newPage({viewport:{width:430,height:932},isMobile:true,hasTouch:true});
+    const newTarget='https://example.net/submit';
+    await dynamic.route('**/*',route=>route.request().url()===newTarget?route.fulfill({contentType:'text/html',body:'<!doctype html><title>New public page</title><main><p>Public listing</p></main>'}):route.abort());
+    await dynamic.goto(newTarget);
+    await dynamic.evaluate(()=>{
+      window.gets=0;
+      const attach=Element.prototype.attachShadow;
+      Element.prototype.attachShadow=function(opts){const r=attach.call(this,opts);window.bridgeRoot=r;return r;};
+      window.GM={xmlHttpRequest:async req=>{window.gets++;return {status:200,responseText:'[]'};}};
+    });
+    await dynamic.addScriptTag({content:source.replace('const DYNAMIC = false','const DYNAMIC = true')});
+    const button=async text=>dynamic.evaluate(t=>{const b=[...bridgeRoot.querySelectorAll('button')].find(b=>b.textContent===t);const r=b.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};},text);
+    assert.equal(await dynamic.evaluate(()=>window.gets),0);
+    assert.equal(await dynamic.evaluate(()=>[...bridgeRoot.querySelectorAll('button')].find(b=>b.textContent==='Check for commands').disabled),true);
+    await dynamic.evaluate(()=>[...bridgeRoot.querySelectorAll('button')].find(b=>b.textContent==='Approve this public page').click());
+    assert.equal(await dynamic.evaluate(()=>[...bridgeRoot.querySelectorAll('button')].find(b=>b.textContent==='Check for commands').disabled),true);
+    let pos=await button('Approve this public page');await dynamic.touchscreen.tap(pos.x,pos.y);
+    pos=await button('Check for commands');await dynamic.touchscreen.tap(pos.x,pos.y);
+    await dynamic.waitForFunction(()=>window.gets===1);
+    console.log('PASS dynamic page is inert before trusted local approval');
+    await dynamic.close();
   }finally{await browser.close();}
 })().catch(err=>{console.error(err);process.exitCode=1;});

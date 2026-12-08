@@ -4,6 +4,7 @@ create table public.safari_allowed_v05 (
 );
 alter table public.safari_allowed_v05 enable row level security;
 revoke all on public.safari_allowed_v05 from public, anon, authenticated;
+create policy safari_allowed_v05_deny on public.safari_allowed_v05 as restrictive for all to anon, authenticated using (false) with check (false);
 insert into public.safari_allowed_v05(target) values ('https://example.org/'),('https://example.org/about/');
 create table public.safari_commands_v05 (
  id uuid primary key default gen_random_uuid(),
