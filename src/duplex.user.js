@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name iPhoneBrowserUse — approval-only public page assistant
 // @namespace safari-bridge.local
-// @version 0.7.2
+// @version 0.8.0
 // @description Connect an approved public page to a bounded interactive session. No automatic submissions.
 // @match https://example.org/*
 // @grant GM.xmlHttpRequest
@@ -56,7 +56,8 @@
   }
   function projectFieldPayload(p,withText=true) {
     const keys=['form','field','label','type',...(withText?['text']:[])];
-    return exactKeys(p,keys)&&Number.isInteger(p.form)&&p.form>=0&&p.form<11&&Number.isInteger(p.field)&&p.field>=0&&p.field<40&&typeof p.label==='string'&&p.label.length<=100&&projectLabel.test(p.label)&&['text','url','textarea'].includes(p.type)&&(!withText||safeText(p.text,p.type));
+    const bound=withText&&exactKeys(p,[...keys,'observation_id','ref'])&&typeof p.observation_id==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(p.observation_id)&&typeof p.ref==='string'&&/^f(?:[1-9]|[1-3][0-9]|40)$/.test(p.ref);
+    return (exactKeys(p,keys)||bound)&&Number.isInteger(p.form)&&p.form>=0&&p.form<11&&Number.isInteger(p.field)&&p.field>=0&&p.field<40&&typeof p.label==='string'&&p.label.length<=100&&projectLabel.test(p.label)&&['text','url','textarea'].includes(p.type)&&(!withText||safeText(p.text,p.type));
   }
   function groupPayload(p,withText=true) {
     return exactKeys(p,['fields'])&&Array.isArray(p.fields)&&p.fields.length>=1&&p.fields.length<=4&&p.fields.every(f=>projectFieldPayload(f,withText))&&new Set(p.fields.map(f=>f.form+':'+f.field)).size===p.fields.length;
@@ -67,16 +68,17 @@
     if(cmd.action==='fill_field')return projectFieldPayload(p);
     if(cmd.action==='fill_batch')return groupPayload(p);
     if(cmd.action==='verify_fields')return groupPayload(p,false);
+    if(cmd.action==='read_page'&&exactKeys(p,['format'])&&p.format==='semantic_v1')return true;
     return exactKeys(p,[]);
   }
   function visible(el,doc) {
     if(!el||!el.isConnected||el.closest('[hidden],[inert],[aria-hidden="true"],[contenteditable="true"]')||!el.getClientRects().length)return false;
-    const style=doc.defaultView.getComputedStyle(el);
-    return style.visibility==='visible'&&style.display!=='none'&&style.opacity!=='0';
+    for(let node=el;node;node=node.parentElement){const style=doc.defaultView.getComputedStyle(node);if(style.visibility!=='visible'||style.display==='none'||Number(style.opacity)===0)return false;}
+    return true;
   }
   function fieldAt(doc,formIndex,fieldIndex) {
     const form=doc.forms[formIndex], el=formIndex===10?Array.from(doc.querySelectorAll('input,textarea')).filter(e=>!e.form).slice(0,40)[fieldIndex]:form?.elements[fieldIndex];
-    if(!el||(formIndex!==10&&!form)||pageState(doc)!=='ready'||form?.querySelector('input[type="password"],input[autocomplete*="password"],input[autocomplete="one-time-code"]')||!visible(el,doc)||el.disabled||el.readOnly||el.matches(':disabled'))return null;
+    if(!el||(formIndex!==10&&!form)||pageState(doc)!=='ready'||form?.querySelector('input[type="password"],input[autocomplete*="password"],input[autocomplete="one-time-code"]')||!visible(el,doc)||el.disabled||el.readOnly||el.matches(':disabled')||el.closest('[aria-disabled="true"]'))return null;
     const type=String(el.type||'').toLowerCase();
     if(!((el.tagName==='INPUT'&&['text','url'].includes(type))||(el.tagName==='TEXTAREA'&&type==='textarea')))return null;
     if(/password|passwd|secret|token|otp|credit|card|bank|payment|email|phone|username|address|auth|login|credential|pin/i.test([el.name,el.id,el.autocomplete].join(' ')))return null;
@@ -96,9 +98,17 @@
     if(typeof doc.querySelectorAll==='function')for(let i=0;i<40&&fields.length<40;i++){const entry=fieldAt(doc,10,i);if(entry)fields.push(entry.meta);}
     return fields;
   }
+  // One bounded, document-local observation. Never restore refs from storage.
+  let observed=null;
+  function fieldReference(p,doc,entry,target){
+    if(!Object.hasOwn(p,'observation_id'))return true; // legacy positional commands retain their old approval path
+    if(!observed||observed.doc!==doc||observed.id!==p.observation_id||observed.target!==target||Date.now()>=observed.until)return false;
+    const item=observed.fields.get(p.ref);
+    return !!item&&item.node===entry?.el&&item.meta.form===p.form&&item.meta.field===p.field&&item.meta.label===p.label&&item.meta.type===p.type;
+  }
   function fillCandidate(cmd,doc) {
     const p=cmd.payload, entry=fieldAt(doc,p.form,p.field);
-    if(!entry||entry.meta.label!==p.label||entry.meta.type!==p.type||entry.el.value!==''||!safeText(p.text,p.type)||(entry.el.maxLength>=0&&p.text.length>entry.el.maxLength))throw new Error('Field unavailable, changed, already filled or too short. Inspect again.');
+    if(!entry||entry.meta.label!==p.label||entry.meta.type!==p.type||!fieldReference(p,doc,entry,cmd.target)||entry.el.value!==''||!safeText(p.text,p.type)||(entry.el.maxLength>=0&&p.text.length>entry.el.maxLength))throw new Error('Field unavailable, changed, already filled or too short. Inspect again.');
     return entry;
   }
   function applyDraft(cmd,doc,expected) {
@@ -155,6 +165,42 @@
     }
     return {text:chunks};
   }
+  function semanticObservation(cmd,doc,current){
+    observed=null;
+    const headings=[],links=[],fields=[],refs=new Map();
+    // Reuse public-content restrictions; no DOM HTML, inputs, cookies, storage or full accessibility tree.
+    const publicNode=el=>visible(el,doc)&&!el.closest('form,nav,aside,[contenteditable],dialog,[role="dialog"]')&&!el.querySelector('input,textarea,select,[contenteditable],[hidden],[aria-hidden="true"]');
+    for(const el of Array.from(doc.querySelectorAll('main h1,main h2,main h3,article h1,article h2,body > h1,body > h2')).slice(0,150)){
+      if(headings.length>=12)break;
+      if(!publicNode(el))continue;
+      const name=clean(el.innerText).slice(0,100);if(name)headings.push({level:Number(el.tagName.slice(1)),name});
+    }
+    const seen=new Set();
+    for(const el of Array.from(doc.querySelectorAll('main a[href],article a[href],body > a[href]')).slice(0,150)){
+      if(links.length>=12)break;
+      if(!publicNode(el))continue;
+      const name=clean(el.innerText).slice(0,80);if(!name)continue;
+      let u;try{u=new URL(el.getAttribute('href'),current);}catch{continue;}
+      if(u.protocol!=='https:'||u.username||u.password||u.port||privateHost(u.hostname))continue;
+      const exact=eligibleURL(u.href)===u.href&&ALLOWED.has(u.href);
+      const url=exact?u.href:u.origin+'/';
+      if(!eligibleURL(url)||url.length>200)continue;
+      const key=JSON.stringify([name,url]);if(seen.has(key))continue;seen.add(key);
+      links.push({name,url,approved_destination:exact});
+    }
+    for(const meta of inspectFields(doc).slice(0,12)){
+      const entry=fieldAt(doc,meta.form,meta.field);
+      if(!entry||JSON.stringify(entry.meta)!==JSON.stringify(meta))continue;
+      const ref='f'+(fields.length+1);
+      refs.set(ref,{node:entry.el,meta});
+      fields.push({ref,...meta});
+    }
+    const until=Math.min(Date.now()+120000,Date.parse(cmd.expires_at));
+    const result={format:'semantic_v1',observation_id:cmd.id,expires_at:new Date(until).toISOString(),target:current,title:clean(doc.title).slice(0,100),headings,links,fields};
+    if(until<=Date.now()||new TextEncoder().encode(JSON.stringify(result)).length>11000)return {status:'observation_unavailable'};
+    observed={id:cmd.id,doc,target:current,until,fields:refs};
+    return result;
+  }
   function validate(cmd, current, now = Date.now()) {
     return !!cmd && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(cmd.id) && ACTIONS.has(cmd.action) && eligibleURL(cmd.target)===cmd.target && eligibleURL(current)===current && ALLOWED.has(cmd.target) && ALLOWED.has(current) && (cmd.action === 'navigate' || cmd.target === current) && validPayload(cmd,current) && cmd.result === null && Date.parse(cmd.expires_at)>now && Date.parse(cmd.expires_at)<=now+3600000;
   }
@@ -166,13 +212,13 @@
   }
   function snapshot(cmd, doc, current) {
     const state=pageState(doc);
-    if(state!=='ready'){if(isDraft(cmd))throw new Error('Page requires manual attention. No draft inserted.');return {status:state};}
+    if(state!=='ready'){observed=null;if(isDraft(cmd))throw new Error('Page requires manual attention. No draft inserted.');return {status:state};}
     switch(cmd.action) {
       case 'read_title': return {title:clean(doc.title)};
       case 'read_headings': return {headings:[...doc.querySelectorAll('main h1,main h2,main h3,body > h1,body > h2')].filter(e=>visible(e,doc)&&!e.closest('form,nav,aside,[contenteditable],[hidden],dialog,[role="dialog"]')&&!e.querySelector('input,textarea,select,[contenteditable],[hidden],[aria-hidden="true"]')).slice(0,20).map(e=>clean(e.innerText)).filter(Boolean)};
       case 'read_links': return {links:[...new Set([...doc.querySelectorAll('main a[href],body > a[href]')].slice(0,150).filter(a=>visible(a,doc)&&!a.closest('form,nav,aside,[contenteditable],dialog,[role="dialog"]')).map(a=>linkOrigin(a.getAttribute('href'),current)).filter(Boolean))].slice(0,40)};
       case 'inspect_forms': return {forms:[...doc.forms].slice(0,10).map(f=>({fields:[...f.elements].slice(0,40).map(e=>String(e.type||'').toLowerCase()).filter(t=>['text','email','url','search','tel','number','textarea','select-one','select-multiple','checkbox','radio','submit','button'].includes(t))}))};
-      case 'read_page': return pageText(doc);
+      case 'read_page': return cmd.payload?.format==='semantic_v1'?semanticObservation(cmd,doc,current):pageText(doc);
       case 'inspect_fields': return inspectReport(doc);
       case 'verify_fields': return verifyFields(cmd,doc);
       case 'fill_batch': return {status:'approved_not_verified',fields:draftEntries(cmd,doc).map(x=>({...x.entry.meta,text:x.cmd.payload.text}))};
@@ -222,7 +268,7 @@
   host.style.cssText='position:fixed!important;bottom:calc(8px + env(safe-area-inset-bottom, 0px))!important;right:8px!important;width:min(310px,calc(100vw - 16px))!important;z-index:2147483647!important';
   const shadow=host.attachShadow({mode:'closed'}),panel=document.createElement('section');
   panel.style.cssText='background:#152b22;color:white;border-radius:12px;padding:10px;font:14px/1.4 system-ui;max-height:60vh;overflow:auto;box-shadow:0 4px 20px #0005';
-  const title=document.createElement('strong');title.textContent='iPhoneBrowserUse 0.7.2';
+  const title=document.createElement('strong');title.textContent='iPhoneBrowserUse 0.8.0';
   const message=document.createElement('div');message.setAttribute('role','status');message.style.cssText='margin:6px 0;overflow-wrap:anywhere';
   const preview=document.createElement('pre');preview.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;max-height:130px;overflow:auto;font:12px monospace';
   const mk=t=>{const b=document.createElement('button');b.textContent=t;b.style.cssText='display:block;width:100%;min-height:44px;margin-top:6px;border:0;border-radius:8px;background:#e0f7e7;color:#123324;font:600 14px system-ui;touch-action:manipulation';return b;};
@@ -320,7 +366,7 @@
         let data;
         try{data=snapshot(c,document,active.target);}catch{if(!await receipt(e,c,{status:'unavailable',reason:'Cannot safely preview this action on the current page.'}))break;continue;}
         if(AUTO.has(c.action)){
-          if(!await receipt(e,c,data))break;
+          if(!await receipt(e,c,data)){if(c.action==='read_page'&&c.payload?.format==='semantic_v1')observed=null;break;}
           message.textContent='Sent '+c.action+' · '+(!foreground()?'Background HTTPS':joined?'WebSocket signals':'HTTPS fallback');
         }else{
           const nodes=isDraft(c)?draftEntries(c,document).map(x=>x.entry.el):[];
@@ -329,11 +375,11 @@
         }
       }
       if(valid(e)){failures=0;retryAt=0;}
-    }catch(err){if(valid(e)){failures++;retryAt=Date.now()+Math.min(15000,2500*2**Math.min(failures,3));message.textContent='Relay: '+clean(err.message)+' · retrying';}}
+    }catch(err){if(valid(e)){observed=null;failures++;retryAt=Date.now()+Math.min(15000,2500*2**Math.min(failures,3));message.textContent='Relay: '+clean(err.message)+' · retrying';}}
     finally{busy=false;if(active)schedule(epoch);}
   }
   async function disconnect(reason){
-    const prior=active;if(checkpoint&&prior&&checkpoint.session_id===prior.id)checkpoint.connection='disconnected_local';epoch++;active=null;abortRequests();clearTimeout(timer);closeSocket();clearAction();draftHistory.clear();start.hidden=folded;start.disabled=false;bgLabel.hidden=folded;bg.disabled=false;stop.hidden=closeTab.hidden=sessionInfo.hidden=true;sessionInfo.textContent='';copyCheckpoint.hidden=folded||!checkpoint||!hasGM('setClipboard');message.textContent=reason;
+    const prior=active;if(checkpoint&&prior&&checkpoint.session_id===prior.id)checkpoint.connection='disconnected_local';epoch++;active=null;abortRequests();clearTimeout(timer);closeSocket();clearAction();draftHistory.clear();observed=null;start.hidden=folded;start.disabled=false;bgLabel.hidden=folded;bg.disabled=false;stop.hidden=closeTab.hidden=sessionInfo.hidden=true;sessionInfo.textContent='';copyCheckpoint.hidden=folded||!checkpoint||!hasGM('setClipboard');message.textContent=reason;
     if(prior)try{await api('PATCH','/safari_sessions_v06?id=eq.'+prior.id+'&state=eq.active&select=id',{state:'closed'});}catch{}
   }
   reopen.addEventListener('click',ev=>{
@@ -352,7 +398,7 @@
       const until=Date.parse(rows[0].expires_at);
       if(!Number.isFinite(until)||until<=Date.now()||until>Date.now()+610000){try{await api('PATCH','/safari_sessions_v06?id=eq.'+id+'&state=eq.active&select=id',{state:'closed'});}catch{}throw Error('Invalid session expiry');}
       if(e!==epoch||closed||page()!==target||!foreground()){try{await api('PATCH','/safari_sessions_v06?id=eq.'+id+'&state=eq.active&select=id',{state:'closed'});}catch{}throw Error('Session could not be opened');}
-      ALLOWED.add(target);active={id,target,until,background};checkpoint={version:'0.7.2',session_id:id,target,expires_at:new Date(until).toISOString(),background_reads:background,connection:'connected',last_command_id:null,last_action:null,last_status:null};
+      ALLOWED.add(target);active={id,target,until,background};checkpoint={version:'0.8.0',session_id:id,target,expires_at:new Date(until).toISOString(),background_reads:background,connection:'connected',last_command_id:null,last_action:null,last_status:null};
       start.hidden=true;bgLabel.hidden=true;reopen.hidden=true;stop.hidden=false;closeTab.hidden=folded||!hasGM('closeTab');sessionInfo.textContent='Session '+id+' · '+(background?'hidden reads allowed':'foreground only');sessionInfo.hidden=folded;copyCheckpoint.hidden=folded||!hasGM('setClipboard');message.textContent='Connected. Send commands from ChatGPT; public reads are automatic.';
       connectSocket(e);
     }catch(err){if(e===epoch){active=null;closeSocket();message.textContent='Connect failed: '+clean(err.message)+ (/\(23503\)/.test(err.message)?'. Exact URL or device registration was not found.':'. No session established; retry only on the approved public page.');}}

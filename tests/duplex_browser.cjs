@@ -71,6 +71,39 @@ try{
  const intervals=await p.evaluate(()=>[mock.failedAt[1]-mock.failedAt[0],mock.recoveredAt-mock.failedAt[1]]);
  assert.ok(intervals[0]>=4500&&intervals[1]>=9500,'retry backoff was reset: '+JSON.stringify(intervals));
  console.log('PASS increasing queue retry delay despite successful heartbeat');
+ // Semantic observations are scoped to exact document nodes, not merely field indices.
+ const observation=async()=>{
+   const id=await queue('read_page',{format:'semantic_v1'});
+   await p.waitForFunction(id=>mock.rows.find(x=>x.id===id)?.result,id);
+   return p.evaluate(id=>mock.rows.find(x=>x.id===id).result,id);
+ };
+ await p.evaluate(()=>{
+   const a=document.createElement('a');a.href='https://example.org/about/';a.textContent='Approved details';document.querySelector('main').append(a);
+   const b=document.createElement('a');b.href='https://outside.example.com/private?token=SECRET_MARKER';b.textContent='Outside';document.querySelector('main').append(b);
+   const c=document.createElement('div');c.style.opacity='0';c.innerHTML='<h2>OPACITY_MARKER</h2>';document.querySelector('main').append(c);
+   document.getElementById('website').value='FIELD_VALUE_MARKER';
+ });
+ const obs=await observation();
+ assert.equal(obs.format,'semantic_v1');assert.equal(obs.target,url);
+ assert.deepEqual(obs.fields,[{ref:'f1',form:0,field:0,label:'Project website',type:'url'}]);
+ assert.ok(obs.links.some(x=>x.url===url+'about/'&&x.approved_destination===true));
+ assert.ok(obs.links.some(x=>x.url==='https://outside.example.com/'&&x.approved_destination===false));
+ assert.doesNotMatch(JSON.stringify(obs),/SECRET_MARKER|FIELD_VALUE_MARKER|OPACITY_MARKER|PRIVATE_MARKER|HIDDEN_HEADING|hidden.example.com|form.example.com/);
+ await p.evaluate(()=>{const el=document.getElementById('website');el.value='';el.replaceWith(el.cloneNode(true));});
+ const bound=o=>({form:0,field:0,label:'Project website',type:'url',text:url+'about/',observation_id:o.observation_id,ref:'f1'});
+ const replaced=await queue('fill_field',bound(obs));
+ await p.waitForFunction(id=>mock.rows.find(x=>x.id===id)?.result?.status==='unavailable',replaced);
+ assert.equal(await p.locator('#website').inputValue(),'');
+ const newer=await observation(),latest=await observation();
+ const superseded=await queue('fill_field',bound(newer));
+ await p.waitForFunction(id=>mock.rows.find(x=>x.id===id)?.result?.status==='unavailable',superseded);
+ const good=await queue('fill_field',bound(latest));
+ await p.waitForFunction(()=>bridgeRoot.textContent.includes('Review fill_field'));
+ assert.equal(await p.locator('#website').inputValue(),'');
+ await tap('Approve exact action');await p.waitForFunction(id=>mock.rows.find(x=>x.id===id)?.outcome?.status==='inserted_locally',good);
+ assert.equal(await p.locator('#website').inputValue(),url+'about/');assert.equal(await p.evaluate(()=>mock.submits),0);
+ await p.evaluate(()=>{document.getElementById('website').value='';});
+ console.log('PASS semantic observation, redaction, replaced and superseded refs, trusted bound draft');
  const fill=await queue('fill_field',{form:0,field:0,label:'Project website',type:'url',text:'https://example.org/about/'});
  await p.waitForFunction(()=>bridgeRoot.textContent.includes('Review fill_field'));
  assert.equal(await p.locator('#website').inputValue(),'');

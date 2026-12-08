@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.0 (experimental)
+
+- Add opt-in bounded semantic observations with labelled links and document-local project field refs.
+- Ref-bound drafts reject replaced, superseded and expired refs and retain visible approval.
+- Add a semantic operator profile and browser/SQL regression coverage; no database migration.
+
+
 ## 0.7.2 (experimental)
 
 - Fix retry-counter reset, visibility epoch races and invalid session expiry cleanup.
