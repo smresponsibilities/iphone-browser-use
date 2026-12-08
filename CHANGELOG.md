@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.2 (experimental)
+
+- Fix retry-counter reset, visibility epoch races and invalid session expiry cleanup.
+- Recheck destination eligibility even for mistakenly allowlisted private URLs.
+- Add explicit metadata-only clipboard checkpoint for interrupted conversations.
+- Add regression tests for default hidden pause, resume and checkpoint redaction.
+
+
 ## 0.7.1 (experimental)
 
 - Opt-in hidden public reads, filter the queue before limiting results, and keep writes/navigation foreground-only.
