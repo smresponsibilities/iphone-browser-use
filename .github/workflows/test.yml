@@ -35,6 +35,10 @@ jobs:
       - run: node tests/duplex_browser.cjs
         env:
           CHROME_BIN: /usr/bin/google-chrome
+      - run: node tests/duplex_browser.cjs
+        env:
+          CHROME_BIN: /usr/bin/google-chrome
+          BRIDGE_TEST_FALLBACK: '1'
       - uses: actions/upload-artifact@v4
         with:
           name: public-source

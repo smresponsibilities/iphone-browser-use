@@ -34,3 +34,5 @@ Live reception is opt-in, bounded to five minutes and the same visible page. It 
 ## Experimental v0.6 sessions
 
 Read-only command results may be sent without per-command taps only after an explicit ten-minute consent on one exact public page. The device pairing secret remains in the private installer. Session, queue and receipt data use RLS-protected HTTPS. The optional public WebSocket channel sends empty activity hints; it is not private or authoritative, and can disclose activity timing. Anyone with topic access can spoof a wake signal, so the browser ignores payloads and rate-limits checks. No changes to project-wide Realtime access settings are required. Browser visibility pauses work; an in-flight request cannot be undone. User-approved writes and navigation remain separately gated.
+
+The v0.6.1 client bounds UTF-8 receipt size, attempts to abort pending HTTP work on pause/disconnect, and checks receipt IDs before treating an outcome as confirmed. No transport can guarantee cancellation of a request that already reached the server. The session's heartbeat freshness and expiry are the fail-safe if iOS kills the tab without firing lifecycle events.

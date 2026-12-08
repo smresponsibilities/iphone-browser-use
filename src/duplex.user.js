@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name iPhoneBrowserUse — approval-only public page assistant
 // @namespace safari-bridge.local
-// @version 0.6.0
+// @version 0.6.1
 // @description Connect an approved public page to a bounded interactive session. No automatic submissions.
 // @match https://example.org/*
 // @grant GM.xmlHttpRequest
@@ -190,7 +190,7 @@
   host.style.cssText='position:fixed!important;bottom:calc(8px + env(safe-area-inset-bottom, 0px))!important;right:8px!important;width:min(310px,calc(100vw - 16px))!important;z-index:2147483647!important';
   const shadow=host.attachShadow({mode:'closed'}),panel=document.createElement('section');
   panel.style.cssText='background:#152b22;color:white;border-radius:12px;padding:10px;font:14px/1.4 system-ui;max-height:60vh;overflow:auto;box-shadow:0 4px 20px #0005';
-  const title=document.createElement('strong');title.textContent='iPhoneBrowserUse 0.6';
+  const title=document.createElement('strong');title.textContent='iPhoneBrowserUse 0.6.1';
   const message=document.createElement('div');message.setAttribute('role','status');message.style.cssText='margin:6px 0;overflow-wrap:anywhere';
   const preview=document.createElement('pre');preview.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;max-height:130px;overflow:auto;font:12px monospace';
   const mk=t=>{const b=document.createElement('button');b.textContent=t;b.style.cssText='display:block;width:100%;min-height:44px;margin-top:6px;border:0;border-radius:8px;background:#e0f7e7;color:#123324;font:600 14px system-ui;touch-action:manipulation';return b;};
@@ -199,16 +199,24 @@
   panel.append(title,message,preview,start,approve,skip,stop,fold);shadow.append(style,panel);document.body.append(host);
   approve.hidden=skip.hidden=stop.hidden=true;preview.hidden=true;
   message.textContent='Allow automatic read-only results on this exact public page for up to 10 minutes. Drafts and navigation require approval.';
-  let active=null,epoch=0,busy=false,timer=null,socket=null,heartbeat=null,joined=false,lastFetch=0,pending=null,closed=false,folded=false,seq=0;
-  const headers=()=>({apikey:KEY,'x-bridge-pairing':PAIR,Accept:'application/json','Content-Type':'application/json',Prefer:'return=representation'});
+  let active=null,epoch=0,busy=false,timer=null,socket=null,heartbeat=null,joined=false,lastFetch=0,pending=null,closed=false,folded=false,seq=0,joinTimer=null,heartbeatRef=null,failures=0;
+  const inFlight=new Set();
+  function abortRequests(){for(const req of inFlight)try{req.abort?.();}catch{}inFlight.clear();}
+  const headers=()=>({apikey:KEY,'x-bridge-pairing':PAIR,Accept:'application/json','Content-Type':'application/json',Prefer:'return=representation,missing=default'});
   async function api(method,path,body){
-    const r=await GM.xmlHttpRequest({method,url:ROOT+path,headers:headers(),timeout:12000,responseType:'text',anonymous:true,...(body===undefined?{}:{data:JSON.stringify(body)})});
-    if(!r||r.status<200||r.status>=300)throw Error('Relay HTTP '+(r?.status??'unknown'));
-    return r.responseText?JSON.parse(r.responseText):[];
+    const req=GM.xmlHttpRequest({method,url:ROOT+path,headers:headers(),timeout:12000,responseType:'text',... (body===undefined?{}:{data:JSON.stringify(body)})});
+    inFlight.add(req);
+    try{
+      const r=await req;
+      if(!r||r.status<200||r.status>=300){let code='';try{const v=JSON.parse(r?.responseText||'{}').code;if(typeof v==='string'&&/^[A-Z0-9]{5,10}$/.test(v))code=' ('+v+')';}catch{}throw Error('Relay HTTP '+(r?.status??'unknown')+code);}
+      const data=r.responseText?JSON.parse(r.responseText):[];
+      if(!Array.isArray(data))throw Error('Unexpected relay response');
+      return data;
+    }finally{inFlight.delete(req);}
   }
   const valid=(e)=>!closed&&active&&e===epoch&&Date.now()<active.until&&page()===active.target&&document.visibilityState==='visible';
   function clearAction(){pending=null;preview.hidden=approve.hidden=skip.hidden=true;preview.textContent='';}
-  function closeSocket(){joined=false;clearInterval(heartbeat);heartbeat=null;const ws=socket;socket=null;if(ws)try{ws.close();}catch{}}
+  function closeSocket(){joined=false;clearTimeout(joinTimer);joinTimer=null;clearInterval(heartbeat);heartbeat=null;heartbeatRef=null;const ws=socket;socket=null;if(ws)try{ws.close();}catch{}}
   function signal(event){
     if(!joined||!socket||socket.readyState!==1)return;
     try{socket.send(JSON.stringify({topic:'realtime:'+TOPIC,event:'broadcast',payload:{type:'broadcast',event,payload:{}},ref:String(++seq),join_ref:'join'}));}catch{}
@@ -217,12 +225,13 @@
     if(!valid(e)||socket||typeof WebSocket==='undefined')return;
     try{
       const ws=new WebSocket(ROOT.replace(/^https:/,'wss:').replace(/\/rest\/v1$/,'')+'/realtime/v1/websocket?apikey='+encodeURIComponent(KEY)+'&vsn=1.0.0');socket=ws;
-      ws.onopen=()=>{if(socket!==ws||!valid(e)){ws.close();return;}ws.send(JSON.stringify({topic:'realtime:'+TOPIC,event:'phx_join',payload:{config:{broadcast:{ack:false,self:false},presence:{enabled:false},private:false}},ref:'join',join_ref:'join'}));heartbeat=setInterval(()=>{if(valid(e)&&socket===ws&&ws.readyState===1)ws.send(JSON.stringify({topic:'phoenix',event:'heartbeat',payload:{},ref:String(++seq),join_ref:null}));},20000);};
+      joinTimer=setTimeout(()=>{if(socket===ws&&!joined){closeSocket();schedule(e,0);}},5000);
+      ws.onopen=()=>{if(socket!==ws||!valid(e)){ws.close();return;}ws.send(JSON.stringify({topic:'realtime:'+TOPIC,event:'phx_join',payload:{config:{broadcast:{ack:false,self:false},presence:{enabled:false},private:false}},ref:'join',join_ref:'join'}));heartbeat=setInterval(()=>{if(!valid(e)||socket!==ws||ws.readyState!==1)return;if(heartbeatRef){closeSocket();schedule(e,0);return;}heartbeatRef=String(++seq);try{ws.send(JSON.stringify({topic:'phoenix',event:'heartbeat',payload:{},ref:heartbeatRef,join_ref:null}));}catch{closeSocket();schedule(e,0);}},20000);};
       ws.onmessage=ev=>{
         if(socket!==ws||!valid(e)||typeof ev.data!=='string'||ev.data.length>2000)return;
-        try{const m=JSON.parse(ev.data);if(m.topic!=='realtime:'+TOPIC)return;
-          if(m.event==='phx_reply'&&m.ref==='join'&&m.payload?.status==='ok'){joined=true;signal('connected');schedule(e,0);}
-          if(m.event==='broadcast'&&m.payload?.event==='wake')schedule(e,0);
+        try{const m=JSON.parse(ev.data);if(m.topic==='phoenix'&&m.event==='phx_reply'&&m.ref===heartbeatRef){heartbeatRef=null;return;}if(m.topic!=='realtime:'+TOPIC)return;
+          if(m.event==='phx_reply'&&m.ref==='join'&&m.payload?.status==='ok'){joined=true;clearTimeout(joinTimer);joinTimer=null;signal('connected');schedule(e,0);}
+          if(m.event==='phx_error'||m.event==='phx_close'||(m.event==='phx_reply'&&m.ref==='join'&&m.payload?.status!=='ok')){closeSocket();schedule(e,0);return;}if(joined&&m.event==='broadcast'&&m.payload?.event==='wake')schedule(e,0);
         }catch{}
       };
       ws.onclose=()=>{if(socket===ws){closeSocket();schedule(e,0);}};
@@ -231,7 +240,7 @@
   }
   function schedule(e,delay){
     if(!valid(e)||busy){if(active&&e===epoch&&(Date.now()>=active.until||page()!==active.target))disconnect('Session expired or page changed.');return;}
-    clearTimeout(timer);timer=setTimeout(()=>pump(e),Math.max(delay??(joined?10000:2500),Math.max(0,1000-(Date.now()-lastFetch))));
+    clearTimeout(timer);timer=setTimeout(()=>pump(e),Math.max(delay??(failures?Math.min(15000,2500*2**Math.min(failures,3)):joined?10000:2500),Math.max(0,1000-(Date.now()-lastFetch))));
   }
   async function pulse(e){
     if(!valid(e))return false;
@@ -240,13 +249,15 @@
   }
   async function receipt(e,c,data){
     if(!valid(e))return false;
+    // Bound bytes, not JS code units, before crossing the relay.
+    if(new TextEncoder().encode(JSON.stringify(data)).length>11000)data={status:'result_too_large'};
     const rows=await api('PATCH','/safari_commands_v06?id=eq.'+c.id+'&session_id=eq.'+active.id+'&result=is.null&select=id',{result:data});
     if(!valid(e)||rows.length!==1||rows[0].id!==c.id)return false;
     signal('receipt');return true;
   }
   async function outcome(e,c,status){
-    if(!valid(e))return;
-    try{await api('PATCH','/safari_commands_v06?id=eq.'+c.id+'&session_id=eq.'+active.id+'&outcome=is.null&select=id',{outcome:{status}});signal('receipt');}catch{message.textContent='Action completed or attempted locally; final receipt failed. Inspect the page.';}
+    if(!valid(e))return false;
+    try{const rows=await api('PATCH','/safari_commands_v06?id=eq.'+c.id+'&session_id=eq.'+active.id+'&outcome=is.null&select=id',{outcome:{status}});if(!valid(e)||rows.length!==1||rows[0].id!==c.id)return false;signal('receipt');return true;}catch{return false;}
   }
   async function pump(e){
     if(!valid(e)){if(active&&e===epoch&&(Date.now()>=active.until||page()!==active.target))disconnect('Session expired or page changed.');return;}
@@ -254,7 +265,8 @@
     busy=true;lastFetch=Date.now();
     try{
       if(!await pulse(e)){if(valid(e))disconnect('Session closed by operator.');return;}
-      if(pending)return;
+      failures=0;
+      if(pending){if(validate(pending.c,active.target))return;clearAction();message.textContent='Expired action cleared.';}
       const rows=await api('GET','/safari_commands_v06?select=id,session_id,action,target,expires_at,payload,result&session_id=eq.'+active.id+'&result=is.null&order=created_at.asc&limit=10');
       if(!valid(e))return;
       const cmds=selectCommands(rows,active.target).filter(c=>c.session_id===active.id);
@@ -268,22 +280,22 @@
           message.textContent='Sent '+c.action+' · '+(joined?'WebSocket signals':'HTTPS fallback');
         }else{
           const nodes=isDraft(c)?draftEntries(c,document).map(x=>x.entry.el):[];
-          pending={c,data:JSON.stringify(data),nodes,e};preview.textContent=JSON.stringify(data,null,2);preview.hidden=approve.hidden=skip.hidden=false;
+          pending={c,data:JSON.stringify(data),nodes,e};preview.textContent=JSON.stringify(data,null,2);preview.hidden=approve.hidden=skip.hidden=folded;
           message.textContent='Review '+c.action+' · '+c.target;break;
         }
       }
-    }catch(err){if(valid(e))message.textContent='Relay: '+clean(err.message)+' · retrying';}
-    finally{busy=false;if(valid(epoch))schedule(epoch);}
+    }catch(err){if(valid(e)){failures++;message.textContent='Relay: '+clean(err.message)+' · retrying';}}
+    finally{busy=false;if(active)schedule(epoch);}
   }
   async function disconnect(reason){
-    const prior=active;epoch++;active=null;clearTimeout(timer);closeSocket();clearAction();draftHistory.clear();start.hidden=false;start.disabled=false;stop.hidden=true;message.textContent=reason;
+    const prior=active;epoch++;active=null;abortRequests();clearTimeout(timer);closeSocket();clearAction();draftHistory.clear();start.hidden=false;start.disabled=false;stop.hidden=true;message.textContent=reason;
     if(prior)try{await api('PATCH','/safari_sessions_v06?id=eq.'+prior.id+'&state=eq.active&select=id',{state:'closed'});}catch{}
   }
   start.addEventListener('click',async ev=>{
     if(!ev.isTrusted||active||busy||closed)return;
     const target=page();if(!target||pageState(document)!=='ready'||document.visibilityState!=='visible'){message.textContent='Open a public page, not a verification or login page.';return;}
     if(typeof GM==='undefined'||typeof GM.xmlHttpRequest!=='function'){message.textContent='Userscripts network permission unavailable.';return;}
-    start.disabled=true;busy=true;const e=++epoch,id=uuid();
+    start.disabled=true;busy=true;failures=0;const e=++epoch,id=uuid();
     try{
       const rows=await api('POST','/safari_sessions_v06?select=id,expires_at',{id,device_id:DEVICE,target});
       if(e!==epoch||closed||page()!==target||document.visibilityState!=='visible'||rows.length!==1||rows[0].id!==id){try{await api('PATCH','/safari_sessions_v06?id=eq.'+id+'&state=eq.active&select=id',{state:'closed'});}catch{}throw Error('Session could not be opened');}
@@ -296,27 +308,27 @@
   });
   approve.addEventListener('click',async ev=>{
     if(!ev.isTrusted||busy||!pending||folded)return;
-    const p=pending,e=p.e;if(!valid(e)){clearAction();return;}
-    busy=true;approve.disabled=skip.disabled=true;
+    const p=pending,e=p.e;if(!valid(e)||!validate(p.c,active.target)){clearAction();if(active)schedule(epoch,0);return;}
+    busy=true;approve.disabled=skip.disabled=true;let claimed=false;
     try{
       if(!previewUnchanged(p.c,document,active.target,p.data))throw Error('Preview changed');
       if(isDraft(p.c))checkDraftNodes(p.c,document,p.nodes);
-      if(!await receipt(e,p.c,JSON.parse(p.data)))throw Error('No confirmed claim');
+      if(!await receipt(e,p.c,JSON.parse(p.data)))throw Error('No confirmed claim');claimed=true;
       if(!valid(e))return;
-      if(isDraft(p.c)){if(!previewUnchanged(p.c,document,active.target,p.data))throw Error('Field changed');applyBatch(p.c,document,p.nodes);await outcome(e,p.c,'inserted_locally');message.textContent='Draft inserted. Review and submit manually.';}
-      else if(p.c.action==='navigate'){await outcome(e,p.c,'navigation_requested');if(valid(e)&&pageState(document)==='ready'&&validate(p.c,active.target)){await disconnect('Navigating to approved destination.');location.assign(p.c.target);}}
+      if(isDraft(p.c)){if(!previewUnchanged(p.c,document,active.target,p.data))throw Error('Field changed');applyBatch(p.c,document,p.nodes);const confirmed=await outcome(e,p.c,'inserted_locally');if(valid(e))message.textContent=confirmed?'Draft inserted. Review and submit manually.':'Draft inserted locally; outcome uncertain. Inspect the page.';}
+      else if(p.c.action==='navigate'){if(!await outcome(e,p.c,'navigation_requested'))throw Error('Navigation outcome not confirmed');if(valid(e)&&pageState(document)==='ready'&&validate(p.c,active.target)){void disconnect('Navigating to approved destination.');location.assign(p.c.target);}}
       else{message.textContent='Receipt sent.';}
-    }catch(err){if(valid(e)){await outcome(e,p.c,'failed_or_partial');message.textContent='Action stopped: '+clean(err.message);}}
-    finally{busy=false;approve.disabled=skip.disabled=false;clearAction();if(valid(epoch))schedule(epoch,0);}
+    }catch(err){if(valid(e)){if(claimed)await outcome(e,p.c,'failed_or_partial');if(valid(e))message.textContent='Action stopped: '+clean(err.message);}}
+    finally{busy=false;approve.disabled=skip.disabled=false;clearAction();if(active)schedule(epoch,0);}
   });
   skip.addEventListener('click',async ev=>{
-    if(!ev.isTrusted||busy||!pending||folded)return;const p=pending;busy=true;try{await receipt(p.e,p.c,{status:'declined'});}catch{}finally{busy=false;clearAction();if(valid(epoch))schedule(epoch,0);}
+    if(!ev.isTrusted||busy||!pending||folded)return;const p=pending;busy=true;try{await receipt(p.e,p.c,{status:'declined'});}catch{}finally{busy=false;clearAction();if(active)schedule(epoch,0);}
   });
   stop.addEventListener('click',ev=>{if(ev.isTrusted)disconnect('Disconnected.');});
   fold.addEventListener('click',ev=>{if(!ev.isTrusted)return;folded=!folded;message.hidden=folded;preview.hidden=folded||!pending;approve.hidden=skip.hidden=folded||!pending;start.hidden=folded||!!active;stop.hidden=!active;fold.textContent=folded?'Open bridge':'Minimize';});
   document.addEventListener('visibilitychange',()=>{
     if(!active)return;
-    if(document.visibilityState!=='visible'){clearTimeout(timer);closeSocket();clearAction();epoch++;message.textContent='Paused while Safari is hidden.';}
+    if(document.visibilityState!=='visible'){clearTimeout(timer);closeSocket();clearAction();epoch++;abortRequests();message.textContent='Paused while Safari is hidden.';}
     else if(Date.now()<active.until&&page()===active.target){const e=++epoch;connectSocket(e);schedule(e,0);}
     else disconnect('Session expired or page changed.');
   });

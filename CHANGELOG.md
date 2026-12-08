@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.1
+
+- Fix expired action blocking, socket join timeout, missing heartbeat replies, navigation disconnect race and unconfirmed outcomes.
+- Bound UTF-8 response size and retry rate; abort pending requests on visibility loss or disconnect when supported.
+- Test stuck-socket HTTPS fallback and expired pending actions.
+
+
 ## 0.6.0 (experimental)
 
 - Device-bound, expiring foreground sessions with automatic public reads after local consent.
