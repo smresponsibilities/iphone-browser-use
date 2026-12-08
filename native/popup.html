@@ -1,0 +1,9 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Approved tabs</title><link rel="stylesheet" href="popup.css"></head><body>
+<h1>Approved tabs</h1><p>Only tabs opened here are listed. Ownership expires after 10 minutes or a page change. If Safari unloads the extension, reopen or manage the old tabs yourself.</p>
+<label for="target">Public page</label><select id="target"></select>
+<label><input type="checkbox" id="foreground"> Open in foreground</label>
+<button id="open">Open approved tab</button><button id="refresh">Refresh list</button>
+<p id="status" role="status" aria-live="polite"></p><ul id="tabs"></ul>
+<script src="popup.js"></script></body></html>
