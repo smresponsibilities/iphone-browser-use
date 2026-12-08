@@ -1,0 +1,50 @@
+name: Native tab prototype
+on:
+  push:
+    paths: ['native/**','tools/certify_native_ios.sh','tests/native_tabs.test.cjs','tests/native_popup.cjs','.github/workflows/native-tabs.yml']
+  pull_request:
+    paths: ['native/**','tools/certify_native_ios.sh','tests/native_tabs.test.cjs','tests/native_popup.cjs','.github/workflows/native-tabs.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          node --check native/broker.js
+          node --check native/background.js
+          node --check native/popup.js
+          node --test tests/native_tabs.test.cjs
+      - run: npm install --no-save --ignore-scripts --package-lock=false playwright-core@1.55.0
+      - run: mkdir -p build && node tests/native_popup.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-extension-prototype
+          path: |
+            native/
+            build/native-popup.png
+          retention-days: 7
+
+  ios-simulator:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash -n tools/certify_native_ios.sh
+      - run: bash tools/certify_native_ios.sh
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-ios-simulator-evidence
+          path: |
+            build/native-ios/*.txt
+            build/native-ios/*.log
+            build/native-ios/*.json
+            build/native-ios/*.png
+            build/native-ios/simulator-app.zip
+          retention-days: 7
