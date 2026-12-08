@@ -9,7 +9,8 @@ const browser=engine==='webkit'?await webkit.launch({headless:true}):await chrom
 console.log('Engine: '+engine);
 try{
  const p=await browser.newPage({viewport:{width:430,height:932},isMobile:true,hasTouch:true});
- await p.route('**/*',r=>r.request().url()===url?r.fulfill({contentType:'text/html',body:'<!doctype html><title>Public listing</title><main><h1>Public project</h1><form><label for="website">Project website</label><input id="website" name="website" type="url"><button>Submit</button></form></main>'}):r.abort());
+ p.on('pageerror',err=>console.error('Page exception:',err.message));
+ await p.route('**/*',r=>r.request().url()===url?r.fulfill({contentType:'text/html',body:'<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Public listing</title><main><h1>Public project</h1><form><label for="website">Project website</label><input id="website" name="website" type="url"><button>Submit</button></form></main>'}):r.abort());
  await p.goto(url);
  await p.evaluate(fallback=>{
   const attach=Element.prototype.attachShadow;Element.prototype.attachShadow=function(o){const r=attach.call(this,o);window.bridgeRoot=r;return r;};
@@ -24,10 +25,22 @@ try{
   }};
  },fallback);
  await p.addScriptTag({content:source});
- const tap=async t=>{const r=await p.evaluate(t=>{const b=[...bridgeRoot.querySelectorAll('button')].find(b=>b.textContent===t);if(!b||b.hidden||b.disabled)throw Error('button unavailable: '+t);const x=b.getBoundingClientRect();return {x:x.x+x.width/2,y:x.y+x.height/2};},t);await p.touchscreen.tap(r.x,r.y);};
+ const tap=async t=>{
+  const r=await p.evaluate(t=>{
+    const b=[...bridgeRoot.querySelectorAll('button')].find(b=>b.textContent===t);
+    if(!b||b.hidden||b.disabled)throw Error('button unavailable: '+t);
+    b.scrollIntoView({block:'center',inline:'nearest'});
+    const x=b.getBoundingClientRect(),cx=x.x+x.width/2,cy=x.y+x.height/2;
+    if(bridgeRoot.elementFromPoint(cx,cy)!==b)throw Error('Button center not hit-testable: '+t);
+    window.lastTap=null;b.addEventListener('click',ev=>{window.lastTap={trusted:ev.isTrusted,text:b.textContent};},{once:true});
+    return {x:cx,y:cy};
+  },t);
+  await p.touchscreen.tap(r.x,r.y);
+  await p.waitForFunction(()=>window.lastTap?.trusted===true,null,{timeout:5000});
+ };
  const queue=async(action,payload={},target=url)=>p.evaluate(({action,payload,target})=>{const r={id:crypto.randomUUID(),session_id:mock.session.id,action,target,payload,result:null,expires_at:new Date(Date.now()+120000).toISOString()};mock.rows.push(r);mock.ws?.onmessage?.({data:JSON.stringify({topic:'realtime:iphone-v06-'+'a'.repeat(32),event:'broadcast',payload:{event:'wake',payload:{untrusted:'ignored'}}})});return r.id;},{action,payload,target});
  assert.equal(await p.evaluate(()=>mock.requests),0);
- await tap('Connect & allow public reads');await p.waitForFunction(()=>mock.session);if(!fallback)await p.waitForFunction(()=>mock.frames.some(x=>x.event==='phx_join'));
+ await tap('Connect & allow public reads');try{await p.waitForFunction(()=>mock.session,null,{timeout:15000});}catch(err){console.error('Connect diagnostics:',await p.evaluate(()=>({panel:bridgeRoot.querySelector('[role=status]').textContent,visibility:document.visibilityState,requests:mock.requests,tap:window.lastTap,secure:isSecureContext,uuid:typeof crypto.randomUUID})));throw err;}if(!fallback)await p.waitForFunction(()=>mock.frames.some(x=>x.event==='phx_join'));
  const title=await queue('read_title');await p.waitForFunction(id=>mock.rows.find(x=>x.id===id)?.result?.title==='Public listing',title);
  if(!fallback)assert.ok(await p.evaluate(()=>mock.frames.some(x=>x.payload?.event==='receipt')));else await p.waitForFunction(()=>mock.ws?.readyState===3);
  console.log(fallback?'PASS automatic read over HTTPS with stuck socket':'PASS automatic read after local consent; WebSocket wake and receipt signals');
