@@ -17,7 +17,7 @@ function createTabBroker(tabs,{now=Date.now,token=()=>crypto.randomUUID(),target
     let t;
     try{t=await tabs.get(e.id);}catch{entries.delete(e.handle);return null;}
     if(!alive(e))return null;
-    if(t.id!==e.id||t.incognito!==false||t.url!==e.url||t.pendingUrl&&t.pendingUrl!==e.url){
+    if(!t||t.id!==e.id||t.incognito!==false||t.url!==e.url||t.pendingUrl&&t.pendingUrl!==e.url){
       // Unknown URLs are never shown or acted on; ownership is revoked.
       entries.delete(e.handle);return null;
     }
@@ -48,18 +48,24 @@ function createTabBroker(tabs,{now=Date.now,token=()=>crypto.randomUUID(),target
       return {handle:e.handle,url,expires:e.expires,...state};
     }finally{opening=false;}
   }
-  async function focus(handle){
-    const e=entries.get(handle),s=e&&await inspect(e);
-    if(!s||s.state!=='ready'||!alive(e))throw Error('Tab no longer managed');
-    await tabs.update(e.id,{active:true});
-    return {status:'focus_requested'};
+  // Serialize mutations across popup instances; never queue a second stale action.
+  let mutating=false;
+  async function mutate(handle,closing){
+    if(mutating)throw Error('Another tab action is in progress');
+    mutating=true;
+    try{
+      const e=entries.get(handle),s=e&&await inspect(e);
+      if(!s||s.state!=='ready'||!alive(e))throw Error('Tab no longer managed');
+      if(closing){
+        if(!s.active)throw Error('Focus the managed tab before closing it');
+        entries.delete(handle);await tabs.remove(e.id);
+        return {status:'close_requested'};
+      }
+      await tabs.update(e.id,{active:true});
+      return {status:'focus_requested'};
+    }finally{mutating=false;}
   }
-  async function close(handle){
-    const e=entries.get(handle),s=e&&await inspect(e);
-    if(!s||s.state!=='ready'||!s.active||!alive(e))throw Error('Focus the managed tab before closing it');
-    entries.delete(handle);await tabs.remove(e.id);
-    return {status:'close_requested'};
-  }
+  const focus=handle=>mutate(handle,false),close=handle=>mutate(handle,true);
   return {list,open,focus,close,forget:handle=>entries.delete(handle),changed,drop};
 }
 if(typeof module!=='undefined')module.exports={createTabBroker};
