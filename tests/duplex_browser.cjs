@@ -13,13 +13,13 @@ try{
  await p.goto(url);
  await p.evaluate(fallback=>{
   const attach=Element.prototype.attachShadow;Element.prototype.attachShadow=function(o){const r=attach.call(this,o);window.bridgeRoot=r;return r;};
-  window.mock={session:null,rows:[],requests:0,submits:0,frames:[],ws:null,opened:[],closed:[],confirmClose:false,clipboard:[],badExpiry:false};
+  window.mock={session:null,rows:[],requests:0,submits:0,frames:[],ws:null,opened:[],closed:[],confirmClose:false,clipboard:[],badExpiry:false,failGet:0,failedAt:[],recoveredAt:null};
   document.addEventListener('submit',e=>{e.preventDefault();mock.submits++;});
   window.WebSocket=class{constructor(){this.readyState=0;mock.ws=this;if(!fallback)setTimeout(()=>{this.readyState=1;this.onopen?.();},10);}send(raw){const m=JSON.parse(raw);mock.frames.push(m);if(m.event==='phx_join')setTimeout(()=>this.onmessage?.({data:JSON.stringify({topic:m.topic,event:'phx_reply',ref:'join',payload:{status:'ok'}})}),10);}close(){this.readyState=3;this.onclose?.();}};
   window.confirm=()=>mock.confirmClose;
   window.GM={setClipboard:async (data,type)=>{mock.clipboard.push({data,type});return true;},closeTab:async (...args)=>{mock.closed.push(args);},openInTab:async (url,background)=>{mock.opened.push({url,background});return {id:1};},xmlHttpRequest:async req=>{mock.requests++;const u=new URL(req.url),b=req.data?JSON.parse(req.data):null,reply=data=>({status:200,responseText:JSON.stringify(data)});
    if(u.pathname.endsWith('safari_sessions_v06')){if(req.method==='POST'){mock.session={...b,state:'active',expires_at:new Date(Date.now()+(mock.badExpiry?900000:600000)).toISOString()};return reply([mock.session]);}if(mock.session?.state!=='active')return reply([]);Object.assign(mock.session,b);return reply([{id:mock.session.id}]);}
-   if(req.method==='GET'){const filter=u.searchParams.get('action');return reply(mock.rows.filter(r=>r.session_id===mock.session.id&&r.result===null&&Date.parse(r.expires_at)>Date.now()&&(!filter||filter.slice(4,-1).split(',').includes(r.action))).slice(0,10));}
+   if(req.method==='GET'){if(mock.failGet>0){mock.failGet--;mock.failedAt.push(Date.now());return {status:503,responseText:'{}'};}if(mock.failedAt.length&&mock.recoveredAt===null)mock.recoveredAt=Date.now();const filter=u.searchParams.get('action');return reply(mock.rows.filter(r=>r.session_id===mock.session.id&&r.result===null&&Date.parse(r.expires_at)>Date.now()&&(!filter||filter.slice(4,-1).split(',').includes(r.action))).slice(0,10));}
    const id=u.searchParams.get('id').slice(3),row=mock.rows.find(r=>r.id===id);if(!row)return reply([]);Object.assign(row,b);return reply([{id}]);
   }};
  },fallback);
@@ -46,6 +46,13 @@ try{
  await p.evaluate(()=>{window.testVisibility='visible';document.dispatchEvent(new Event('visibilitychange'));});
  await p.waitForFunction(id=>mock.rows.find(x=>x.id===id)?.result?.title==='Public listing',held);
  console.log('PASS default hidden mode stops traffic and resumes existing read without replay');
+ // A successful heartbeat must not reset a consecutive queue failure backoff.
+ await p.evaluate(()=>{mock.failGet=2;mock.failedAt=[];mock.recoveredAt=null;});
+ const afterError=await queue('read_title');
+ await p.waitForFunction(id=>mock.rows.find(x=>x.id===id)?.result?.title==='Public listing',afterError,{timeout:30000});
+ const intervals=await p.evaluate(()=>[mock.failedAt[1]-mock.failedAt[0],mock.recoveredAt-mock.failedAt[1]]);
+ assert.ok(intervals[0]>=4500&&intervals[1]>=9500,'retry backoff was reset: '+JSON.stringify(intervals));
+ console.log('PASS increasing queue retry delay despite successful heartbeat');
  const fill=await queue('fill_field',{form:0,field:0,label:'Project website',type:'url',text:'https://example.org/about/'});
  await p.waitForFunction(()=>bridgeRoot.textContent.includes('Review fill_field'));
  assert.equal(await p.locator('#website').inputValue(),'');
