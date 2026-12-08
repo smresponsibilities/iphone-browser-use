@@ -142,3 +142,7 @@ Inspection diagnostics include bounded counts of native controls and forms; they
 ### Live reception (v0.5.1)
 
 On an approved public page, tap **Start live command reception**. For up to five minutes the bridge checks for pending commands every three seconds while the page is visible. Each result, navigation or draft still requires a separate approval. Polling pauses while a preview is pending and stops on page hide, minimize, stop, expiry or request error. This is foreground polling, not a persistent WebSocket or an iOS background service. ChatGPT must still query receipts in its own active turn. No automatic page-data transfer or submission.
+
+## Experimental interactive session (v0.6)
+
+See [interactive session setup](docs/duplex.md). Automatic public-page reads after local consent, session-bound commands, explicit action approval and optional WebSocket signals. The existing v0.5 installer is unchanged.

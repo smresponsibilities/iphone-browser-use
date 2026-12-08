@@ -1,0 +1,29 @@
+# Interactive sessions (v0.6, experimental)
+
+This is a new session protocol, not a background iOS service. Connect on an explicitly approved public URL for ten minutes. The operator sees the session ID, exact URL and last contact in Postgres. Read commands return automatically while Safari is visible; drafts and navigation still require a separate local approval. Switching to ChatGPT pauses the browser; returning to the same Safari page can resume within the original expiry. The controller cannot keep Safari awake in the background.
+
+The transport attempts a Supabase WebSocket for empty wake and receipt notifications. It uses a public topic with a random identifier; the topic is not authentication, and another subscriber may observe activity timing or send empty hints. The authoritative queue and all data use the paired REST API with row-level security. If site CSP blocks WebSockets, the HTTPS fallback checks every 2.5 seconds. No challenge bypass, credentials, arbitrary scripts or automatic submission.
+
+## Installation
+
+Apply `sql/duplex.sql` once in a dedicated project. Run `python3 tools/build_duplex.py` (or ask a ChatGPT file runtime to run it using your public project configuration). Apply the generated register-device SQL and install only the private userscript. Remove older scripts. Enable permission for the intended site only.
+
+## Controller
+
+After tapping Connect & allow public reads, inspect sessions:
+```sql
+select id,target,state,last_seen,expires_at from public.safari_sessions_v06
+where state='active' and expires_at>now() order by last_seen desc;
+```
+Queue only against the session and current exact URL:
+```sql
+insert into public.safari_commands_v06(session_id,action,target)
+values ('SESSION_UUID','read_page','https://example.org/');
+select id,action,result,outcome from public.safari_commands_v06
+where session_id='SESSION_UUID' order by created_at;
+```
+Do not send sensitive information. If last_seen is older than 45 seconds, Safari is likely paused or disconnected. Pending commands expire after two minutes by default; queue a new one if needed. A read result is the snapshot; a write claim is not execution proof. The outcome distinguishes local insertion from failure or an uncertain/partial write. Verify in Safari. An external controller can subscribe to the signal topic, but the ChatGPT Supabase connector only supports explicit calls, not a continuous socket subscription.
+
+Revoke a session with `update public.safari_sessions_v06 set state='closed' where id='SESSION_UUID';`. Disconnect locally for immediate stop. A request already sent may finish. For a new site, explicitly add the exact URL to safari_allowed_v06, grant Safari permission and connect on that page. A page load or navigation needs new local consent.
+
+Physical iPhone and hosted Realtime integration tests are required before claiming this is a reliable live session. 
