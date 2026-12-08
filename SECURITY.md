@@ -21,3 +21,7 @@ Never expose a secret/service-role key. Do not publish generated installer ZIPs 
 ## v0.4 draft insertion
 
 The separate `safari_commands_v04` table exposes bounded command payloads only to a paired device. Do not store secrets in payloads. The script restricts insertion to explicitly labelled project metadata text, URL and textarea fields, blocks login-like forms, requires an empty visible field and rechecks the same DOM node after claiming the receipt. It uses the native value setter without dispatching input/change events or submitting. Sites can nevertheless observe DOM state; this is not a guarantee against site-side autosave. A receipt is approval only, not evidence that the draft was inserted. Use only specific public listing pages you trust. No remote arbitrary selectors, script execution, generic click or submit action is provided.
+
+## v0.5
+
+Optional broad script matching is off by default. A new public URL requires a local trusted tap and a separate operator-managed exact URL database entry. The session approval is memory-only and not a guarantee that a page is public. No automatic challenge solving, navigation to a newly approved unknown site, access to iframes or credential fields. Challenge detection is heuristic; actual Cloudflare HTTP headers are not available from this DOM context. Batch drafts are not atomic; stop on a changed field and inspect partial writes. Occupancy verification never returns field values.

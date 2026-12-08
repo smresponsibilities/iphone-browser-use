@@ -61,7 +61,7 @@ const fill=()=>make('fill_field',{form:0,field:0,label:'Project website',type:'u
     console.log('PASS DOM replacement during network request prevented write');
     await page.evaluate(()=>{mock.replaceOnPatch=false;});
     await queue([make('read_title')]);await click('Check for commands');await waitText('Public project listing');await click('Stop / close');
-    assert.equal(await page.locator('#iphone-browser-use-v040').count(),0);
+    assert.equal(await page.locator('#iphone-browser-use-v050').count(),0);
     assert.equal((await count()).patches,3);
     console.log('PASS stop cancels pending local preview');
   }finally{await browser.close();}

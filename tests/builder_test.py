@@ -4,7 +4,7 @@ with tempfile.TemporaryDirectory() as tmp:
     p=pathlib.Path(tmp)
     for name in ['src','sql','tools']:
         shutil.copytree(root/name,p/name)
-    subprocess.run(['python3',str(p/'tools/build.py')],input='abcdefghijklmnopqrst\nsb_publishable_test\nhttps://example.org/,https://example.net/list/\n',text=True,check=True)
+    subprocess.run(['python3',str(p/'tools/build.py')],input='abcdefghijklmnopqrst\nsb_publishable_test\nhttps://example.org/,https://example.net/list/\nn\n',text=True,check=True)
     out=p/'private-build'
     with zipfile.ZipFile(out/'installer.zip') as z:
         assert z.testzip() is None

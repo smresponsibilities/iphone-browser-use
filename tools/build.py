@@ -9,6 +9,7 @@ if not re.fullmatch(r'[a-z0-9]{20}',ref) or not re.fullmatch(r'sb_publishable_[A
 urls=input('Exact public HTTPS URLs, comma separated: ').split(',')
 urls=list(dict.fromkeys(u.strip() for u in urls if u.strip()))
 if not urls: raise SystemExit('At least one URL required')
+dynamic=input('Enable optional per-page approval on additional HTTPS sites? [y/N]: ').strip().lower()=='y'
 origins=set()
 for url in urls:
     u=urlsplit(url)
@@ -16,8 +17,8 @@ for url in urls:
     origins.add(f'https://{u.netloc}')
 token=secrets.token_hex(32)
 sha=hashlib.sha256(token.encode()).hexdigest()
-s=(root/'src/safari-bridge.user.js').read_text().replace('PROJECT_REF',ref).replace('PUBLISHABLE_KEY',key).replace('PRIVATE_PAIRING_TOKEN',token).replace("['https://example.org/','https://example.org/about/']",json.dumps(urls)).replace('// @match https://example.org/*','\n'.join('// @match '+origin+'/*' for origin in sorted(origins)))
-sql=(root/'sql/setup.sql').read_text().replace("'https://example.org/','https://example.org/about/'",','.join("'"+u+"'" for u in urls))
+s=(root/'src/safari-bridge.user.js').read_text().replace('PROJECT_REF',ref).replace('PUBLISHABLE_KEY',key).replace('PRIVATE_PAIRING_TOKEN',token).replace("['https://example.org/','https://example.org/about/']",json.dumps(urls)).replace('// @match https://example.org/*','// @match https://*/*' if dynamic else '\n'.join('// @match '+origin+'/*' for origin in sorted(origins))).replace('const DYNAMIC = false','const DYNAMIC = '+str(dynamic).lower())
+sql=(root/'sql/setup.sql').read_text().replace("('https://example.org/'),('https://example.org/about/')",','.join("('"+u+"')" for u in urls))
 out=root/'private-build';out.mkdir(mode=0o700,exist_ok=True)
 with zipfile.ZipFile(out/'installer.zip','w',zipfile.ZIP_DEFLATED) as z:z.writestr('safari-bridge.user.js',s)
 (out/'setup.sql').write_text(sql)

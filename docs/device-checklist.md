@@ -11,3 +11,7 @@ Use a dedicated project and a public test page. Do not test on real submissions 
 7. Stop/close, disable the extension, and expire outstanding commands.
 
 Record iOS version, Userscripts version, command IDs (dummy data only) and observed behavior. A successful database receipt alone is not a physical-device pass.
+
+## v0.5 additions
+
+Test a manual security challenge, empty/late-loading form, standalone input, batch with a replaced field, occupancy check, and a new public page requiring both local and server approval. Check that no network call occurs before local activation. Verify the compact panel is usable with Safari's keyboard open.

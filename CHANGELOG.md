@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0
+
+- Challenge and sensitive-page diagnostics, accessible labels and project-related placeholders.
+- Compact panel, standalone native fields, optional local per-page approval and server URL allowlist.
+- Up to four draft fields per approval, and occupancy-only verification.
+- Retry after dynamic form loading. No challenge solving or automatic submission.
+
+
 ## 0.4.0
 
 - Bounded public-page text and labelled project-field inspection.
