@@ -44,9 +44,9 @@
     return type==='text';
   }
   function pageState(doc) {
-    const title=clean(doc.title);
-    if(/^(just a moment|attention required|access denied|verify (?:you are|you're) human|security check|checking your browser)/i.test(title)||doc.querySelector?.('#challenge-form,#cf-challenge-running,#cf-challenge-stage,form[action*="/cdn-cgi/challenge-platform/"]'))return 'challenge';
-    if(doc.querySelector?.('input[type="password"],input[autocomplete*="password"],input[autocomplete="one-time-code"]'))return 'sensitive_form';
+    const title=clean(doc?.title);
+    if(/^(just a moment|attention required|access denied|verify (?:you are|you're) human|security check|checking your browser)/i.test(title)||doc?.querySelector?.('#challenge-form,#cf-challenge-running,#cf-challenge-stage,form[action*="/cdn-cgi/challenge-platform/"]'))return 'challenge';
+    if(doc?.querySelector?.('input[type="password"],input[autocomplete*="password"],input[autocomplete="one-time-code"]'))return 'sensitive_form';
     return 'ready';
   }
   function projectFieldPayload(p,withText=true) {
@@ -120,7 +120,7 @@
     const entries=checkDraftNodes(cmd,doc,expected);
     let written=0;
     for(const [i,x] of entries.entries()){
-      try{applyDraft(x.cmd,doc,expected[i]);written++;}
+      try{applyDraft(x.cmd,doc,expected[i]);const p=x.cmd.payload;draftHistory.set(p.form+':'+p.field,{node:expected[i],label:p.label,type:p.type,text:p.text});written++;}
       catch{throw new Error('Stopped after '+written+' field(s). Review the page; no submit was triggered.');}
     }
     return written;
@@ -131,10 +131,13 @@
     const fields=inspectFields(doc);
     return {status:fields.length?'ready':doc.forms.length?'unsupported_fields':'no_eligible_fields',fields};
   }
+  const draftHistory=new Map();
   function verifyFields(cmd,doc) {
     return {status:pageState(doc),fields:cmd.payload.fields.map(p=>{
       const entry=fieldAt(doc,p.form,p.field);
-      return {...p,state:!entry||entry.meta.label!==p.label||entry.meta.type!==p.type?'unavailable':entry.el.value===''?'empty':'nonempty'};
+      if(!entry||entry.meta.label!==p.label||entry.meta.type!==p.type)return {...p,state:'unavailable'};
+      const prior=draftHistory.get(p.form+':'+p.field);
+      return {...p,state:prior&&prior.node===entry.el&&prior.label===p.label&&prior.type===p.type?(entry.el.value===prior.text?'matches_approved_draft':'changed_since_draft'):entry.el.value===''?'empty':'nonempty'};
     })};
   }
   function pageText(doc) {
@@ -174,8 +177,9 @@
   }
   // Export pure helpers only in Node's test environment; no runtime page API.
   if (typeof module !== 'undefined' && module.exports && typeof window === 'undefined') { module.exports={publicPage,linkOrigin,validate,snapshot,selectCommands,previewUnchanged,validPayload,safeText,fieldAt,inspectFields,fillCandidate,applyDraft,pageText,pageState,inspectReport,eligibleURL,groupPayload,applyBatch,draftEntries,verifyFields}; return; }
+  const currentPage=()=>eligibleURL(location.href)===location.href?publicPage(location.href):null;
   const newPage=DYNAMIC?eligibleURL(location.href):null;
-  if (window.top !== window.self || (!publicPage(location.href)&&!newPage) || document.getElementById('iphone-browser-use-v050')) return;
+  if (window.top !== window.self || (!currentPage()&&!newPage) || document.getElementById('iphone-browser-use-v050')) return;
   if (!/^[a-f0-9]{64}$/.test(PAIR) || !KEY.startsWith('sb_publishable_')) return;
   const host=document.createElement('div'); host.id='iphone-browser-use-v050';
   host.style.cssText='position:fixed!important;bottom:calc(12px + env(safe-area-inset-bottom, 0px))!important;right:8px!important;left:auto!important;width:min(340px,calc(100vw - 16px))!important;z-index:2147483647!important;pointer-events:auto!important';
@@ -195,7 +199,7 @@
   if(lockedPage)msg.textContent='Approve only if this exact page is public: '+lockedPage;
   activate.addEventListener('click',e=>{if(!e.isTrusted||halted||busy||eligibleURL(location.href)!==lockedPage||pageState(document)!=='ready')return;ALLOWED.add(lockedPage);activate.hidden=true;check.disabled=false;msg.textContent='Page approved for this load only. Check for commands.';});
   function clearPreview(){pending=null;shown=null;page=null;pendingNode=null;preview.textContent='';approve.disabled=true;cancel.hidden=true;}
-  function showCandidate(index){clearPreview();try{const current=publicPage(location.href),cmd=candidates[index];if(!validate(cmd,current)){msg.textContent='Command expired or page changed. Check again.';return;}if(isDraft(cmd)){if(location.href!==cmd.target)throw new Error('Open the exact approved URL without query or fragment.');pendingNode=draftEntries(cmd,document).map(x=>x.entry.el);}const data=snapshot(cmd,document,current);pending=cmd;shown=JSON.stringify(data);page=current;preview.textContent=JSON.stringify(data,null,2);msg.textContent=cmd.action+' — '+cmd.target+' — review exact preview before approval.';if(data.status==='challenge')msg.textContent='Security challenge detected. Minimize and complete verification yourself, or skip this site. You can send this status.';
+  function showCandidate(index){clearPreview();try{const current=currentPage(),cmd=candidates[index];if(!validate(cmd,current)){msg.textContent='Command expired or page changed. Check again.';return;}if(isDraft(cmd)){if(location.href!==cmd.target)throw new Error('Open the exact approved URL without query or fragment.');pendingNode=draftEntries(cmd,document).map(x=>x.entry.el);}const data=snapshot(cmd,document,current);pending=cmd;shown=JSON.stringify(data);page=current;preview.textContent=JSON.stringify(data,null,2);msg.textContent=cmd.action+' — '+cmd.target+' — review exact preview before approval.';if(data.status==='challenge')msg.textContent='Security challenge detected. Minimize and complete verification yourself, or skip this site. You can send this status.';
     else if(data.status==='sensitive_form')msg.textContent='Login or sensitive form detected. No page data extracted.';
     else if(['unsupported_fields','no_eligible_fields'].includes(data.status))msg.textContent='No eligible project fields. Wait for the form to load, then check again. Some controls require manual entry.';
     approve.textContent=isDraft(cmd)?'Approve and insert text (no submit)':'Approve exact preview';approve.disabled=false;cancel.hidden=false;}catch(err){clearPreview();msg.textContent='Cannot preview: '+clean(err.message);}}
@@ -205,25 +209,35 @@
     const r=await GM.xmlHttpRequest({method,url:API+query,headers,timeout:15000,responseType:'text',anonymous:true,...(data===undefined?{}:{data:JSON.stringify(data)})});
     if(!r||r.status<200||r.status>=300)throw new Error('Relay HTTP '+(r?.status??'unknown'));return JSON.parse(r.responseText);
   };
+  function waitForFields(doc,limit=1400) {
+    if(pageState(doc)!=='ready'||inspectFields(doc).length||typeof MutationObserver==='undefined')return Promise.resolve();
+    return new Promise(resolve=>{
+      let observer,timer,done=false;
+      const finish=()=>{if(done)return;done=true;observer?.disconnect();clearTimeout(timer);resolve();};
+      observer=new MutationObserver(()=>{if(halted||pageState(doc)!=='ready'||inspectFields(doc).length)finish();});
+      observer.observe(doc.body,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden','disabled','aria-label','aria-labelledby','placeholder','type','class','style']});
+      timer=setTimeout(finish,limit);
+    });
+  }
   list.addEventListener('change',e=>{if(e.isTrusted&&!busy&&!halted)showCandidate(Number(list.value));});
   cancel.addEventListener('click',e=>{if(!e.isTrusted||halted||busy)return;clearPreview();list.hidden=true;candidates=[];msg.textContent='Preview cancelled. Nothing sent.';});
   minimize.addEventListener('click',e=>{if(!e.isTrusted||halted||busy)return;minimized=!minimized;clearPreview();candidates=[];list.hidden=true;for(const el of [msg,preview,check,approve,stop])el.hidden=minimized;activate.hidden=minimized||!lockedPage||ALLOWED.has(lockedPage);minimize.textContent=minimized?'Open iPhoneBrowserUse':'Minimize';if(!minimized)msg.textContent='Check for a command to begin.';});
-  stop.addEventListener('click',e=>{if(!e.isTrusted)return;halted=true;pending=null;shown=null;host.remove();});
+  stop.addEventListener('click',e=>{if(!e.isTrusted)return;halted=true;pending=null;shown=null;draftHistory.clear();host.remove();});
   check.addEventListener('click',async e=>{
     if(!e.isTrusted||halted||busy)return;busy=true;check.disabled=true;list.disabled=true;list.hidden=true;clearPreview();candidates=[];
     try {
       if(typeof GM==='undefined'||typeof GM.xmlHttpRequest!=='function')throw new Error('Userscripts network permission unavailable');
-      const current=publicPage(location.href);if(!current)throw new Error('Page not approved');
+      const current=currentPage();if(!current)throw new Error('Page not approved');
       const rows=await request('GET','?select=id,action,target,expires_at,payload,result&result=is.null&or=(target.eq.'+encodeURIComponent(current)+',action.eq.navigate)&order=created_at.asc&limit=20');if(halted)return;
       candidates=selectCommands(rows,current);if(!candidates.length){msg.textContent='No valid command for this page. Ask ChatGPT to queue one.';return;}
-      list.replaceChildren();candidates.forEach((cmd,i)=>{const option=document.createElement('option');option.value=String(i);option.textContent=cmd.action+' · '+cmd.target;list.append(option);});list.value='0';list.hidden=candidates.length<2;showCandidate(0);
+      list.replaceChildren();candidates.forEach((cmd,i)=>{const option=document.createElement('option');option.value=String(i);option.textContent=cmd.action+' · '+cmd.target;list.append(option);});list.value='0';list.hidden=candidates.length<2;if(candidates[0].action==='inspect_fields')await waitForFields(document);if(!halted)showCandidate(0);
     }catch(err){if(!halted)msg.textContent='Check failed: '+clean(err.message);}finally{busy=false;if(!halted){check.disabled=!!lockedPage&&!ALLOWED.has(lockedPage);list.disabled=false;}}
   });
   approve.addEventListener('click',async e=>{
     if(!e.isTrusted||halted||busy||!pending||approve.disabled)return;busy=true;approve.disabled=true;check.disabled=true;
     const cmd=pending, data=shown, expectedNode=pendingNode;pending=null;shown=null;cancel.hidden=true;list.hidden=true;list.disabled=true;candidates=[];
     try {
-      if(publicPage(location.href)!==page||!previewUnchanged(cmd,document,page,data))throw new Error('Page or preview changed; check again');
+      if(currentPage()!==page||!previewUnchanged(cmd,document,page,data))throw new Error('Page or preview changed; check again');
       if(isDraft(cmd)){if(location.href!==cmd.target)throw new Error('Page changed. Check again.');checkDraftNodes(cmd,document,expectedNode);}
       if(halted)return;
       const rows=await request('PATCH','?id=eq.'+encodeURIComponent(cmd.id)+'&result=is.null&select=id,result',{result:JSON.parse(data)});
@@ -231,7 +245,7 @@
       msg.textContent='Receipt sent. Ask ChatGPT to verify.';preview.textContent='';
       if(isDraft(cmd)){if(location.href!==cmd.target||!validate(cmd,page)||!previewUnchanged(cmd,document,page,data))throw new Error('Approved receipt stored, but field changed or expired; no text inserted.');applyBatch(cmd,document,expectedNode);msg.textContent='Text inserted locally. Check the field and submit manually if correct. No submit was triggered.';}
 
-      if(cmd.action==='navigate'&&pageState(document)==='ready'&&publicPage(location.href)===page&&validate(cmd,page))location.assign(cmd.target);
+      if(cmd.action==='navigate'&&pageState(document)==='ready'&&currentPage()===page&&validate(cmd,page))location.assign(cmd.target);
     }catch(err){if(!halted)msg.textContent='Approval failed: '+clean(err.message);}finally{busy=false;if(!halted){check.disabled=false;list.disabled=false;}}
   });
 })();

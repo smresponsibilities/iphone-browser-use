@@ -25,3 +25,4 @@ The separate `safari_commands_v04` table exposes bounded command payloads only t
 ## v0.5
 
 Optional broad script matching is off by default. A new public URL requires a local trusted tap and a separate operator-managed exact URL database entry. The session approval is memory-only and not a guarantee that a page is public. No automatic challenge solving, navigation to a newly approved unknown site, access to iframes or credential fields. Challenge detection is heuristic; actual Cloudflare HTTP headers are not available from this DOM context. Batch drafts are not atomic; stop on a changed field and inspect partial writes. Occupancy verification never returns field values.
+Draft verification uses an in-memory cache of locally approved writes tied to the same DOM node; it cannot compare arbitrary guessed values, does not persist across reloads, and never sends existing field values.

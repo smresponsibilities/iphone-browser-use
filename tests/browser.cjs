@@ -60,9 +60,15 @@ const fill=()=>make('fill_field',{form:0,field:0,label:'Project website',type:'u
     assert.deepEqual(await count(),{patches:3,submits:0,events:0,value:''});
     console.log('PASS DOM replacement during network request prevented write');
     await page.evaluate(()=>{mock.replaceOnPatch=false;});
+    await page.evaluate(()=>{document.title='Just a moment...';});
+    await queue([make('inspect_fields')]);await click('Check for commands');await waitText('Security challenge detected');await click('Approve exact preview');await waitText('Receipt sent.');assert.equal((await count()).patches,4);
+    const status=await page.evaluate(()=>mock.rows[0].result);assert.deepEqual(status,{status:'challenge'});
+    console.log('PASS challenge returns status only');
+    await page.evaluate(()=>{document.title='Public project listing';document.querySelector('form').remove();setTimeout(()=>{document.querySelector('main').insertAdjacentHTML('beforeend','<form><label for="website">Project website</label><input id="website" name="website" type="url"></form>');},500);});
+    await queue([make('inspect_fields')]);await click('Check for commands');await waitText('Project website');await click('Cancel preview');console.log('PASS delayed form appears during bounded wait');
     await queue([make('read_title')]);await click('Check for commands');await waitText('Public project listing');await click('Stop / close');
     assert.equal(await page.locator('#iphone-browser-use-v050').count(),0);
-    assert.equal((await count()).patches,3);
+    assert.equal((await count()).patches,4);
     console.log('PASS stop cancels pending local preview');
   }finally{await browser.close();}
 })().catch(err=>{console.error(err);process.exitCode=1;});

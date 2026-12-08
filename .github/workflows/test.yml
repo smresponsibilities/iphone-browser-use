@@ -13,6 +13,18 @@ jobs:
       - run: node --check src/safari-bridge.user.js
       - run: node --test tests/security.test.cjs
       - run: python3 tests/builder_test.py
+      - run: |
+          docker run --name bridge-test-db -e POSTGRES_PASSWORD=local-test -d postgres:17
+          for i in $(seq 1 30); do
+            if docker exec bridge-test-db pg_isready -U postgres; then break; fi
+            sleep 1
+          done
+          docker cp sql bridge-test-db:/sql
+          docker exec bridge-test-db mkdir -p /tests
+          docker cp tests/schema_test.sql bridge-test-db:/tests/schema_test.sql
+          docker exec bridge-test-db psql -U postgres -v ON_ERROR_STOP=1 -f /tests/schema_test.sql
+      - if: always()
+        run: docker rm -f bridge-test-db || true
       - run: npm install --no-save --ignore-scripts --package-lock=false playwright-core@1.55.0
       - run: node tests/browser.cjs
         env:
