@@ -74,3 +74,15 @@ test('manifest does not request broad tab, page injection, relay or private perm
  assert.deepEqual(m.host_permissions,['https://shivammahajan.com/*']);assert.equal(m.background.persistent,false);
  for(const key of ['content_scripts','externally_connectable','permissions','optional_permissions'])assert.equal(Object.hasOwn(m,key),false);
 });
+
+test('concurrent popup mutations are refused, never queued for later',async()=>{
+ const f=fixture(),a=await f.broker.open(target,true);
+ let release,entered;
+ const gate=new Promise(r=>{release=r;}),started=new Promise(r=>{entered=r;});
+ f.onGet(async()=>{entered();await gate;});
+ const first=f.broker.focus(a.handle);await started;
+ await assert.rejects(f.broker.close(a.handle),/in progress/);
+ release();await first;
+ assert.equal(f.calls.filter(c=>c[0]==='remove').length,0);
+ assert.deepEqual(await f.broker.close(a.handle),{status:'close_requested'});
+});
