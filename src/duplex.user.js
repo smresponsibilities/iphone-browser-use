@@ -233,7 +233,7 @@
   approve.hidden=newTab.hidden=frontTab.hidden=skip.hidden=stop.hidden=closeTab.hidden=copyCheckpoint.hidden=true;preview.hidden=true;
   reopen.hidden=!cleanDestination(location.href)||!!page()&&ALLOWED.has(page());
   message.textContent=connectionBlock()||'Allow automatic read-only results on this exact public page for up to 10 minutes. Drafts and navigation require approval.';
-  let checkpoint=null,active=null,epoch=0,busy=false,timer=null,socket=null,heartbeat=null,joined=false,lastFetch=0,pending=null,closed=false,folded=false,seq=0,joinTimer=null,heartbeatRef=null,failures=0;
+  let checkpoint=null,active=null,epoch=0,busy=false,timer=null,socket=null,heartbeat=null,joined=false,lastFetch=0,pending=null,closed=false,folded=false,seq=0,joinTimer=null,heartbeatRef=null,failures=0,retryAt=0;
   // A checkpoint is metadata only; it never restores authorization or replays commands.
   function remember(c,status){
     if(!checkpoint||!active||checkpoint.session_id!==active.id)return;
@@ -281,7 +281,7 @@
   }
   function schedule(e,delay){
     if(!valid(e)||busy){if(active&&e===epoch&&(Date.now()>=active.until||page()!==active.target))disconnect('Session expired or page changed.');return;}
-    clearTimeout(timer);timer=setTimeout(()=>pump(e),Math.max(delay??(!foreground()?15000:failures?Math.min(15000,2500*2**Math.min(failures,3)):joined?10000:2500),Math.max(0,1000-(Date.now()-lastFetch))));
+    clearTimeout(timer);timer=setTimeout(()=>pump(e),Math.max(delay??(!foreground()?15000:failures?Math.min(15000,2500*2**Math.min(failures,3)):joined?10000:2500),Math.max(0,1000-(Date.now()-lastFetch)),Math.max(0,retryAt-Date.now())));
   }
   async function pulse(e){
     if(!valid(e))return false;
@@ -306,7 +306,7 @@
     busy=true;lastFetch=Date.now();
     try{
       if(!await pulse(e)){if(valid(e))disconnect('Session closed by operator.');return;}
-      if(pending){if(foreground()&&validate(pending.c,active.target)){failures=0;return;}clearAction();message.textContent='Expired action cleared.';}
+      if(pending){if(foreground()&&validate(pending.c,active.target)){failures=0;retryAt=0;return;}clearAction();message.textContent='Expired action cleared.';}
       const readFilter=foreground()?'':'&action=in.('+[...AUTO].join(',')+')';
       const rows=await api('GET','/safari_commands_v06?select=id,session_id,action,target,expires_at,payload,result&session_id=eq.'+active.id+'&result=is.null'+readFilter+'&order=created_at.asc,id.asc&limit=10');
       if(!valid(e))return;
@@ -326,8 +326,8 @@
           message.textContent='Review '+c.action+' · '+c.target;break;
         }
       }
-      if(valid(e))failures=0;
-    }catch(err){if(valid(e)){failures++;message.textContent='Relay: '+clean(err.message)+' · retrying';}}
+      if(valid(e)){failures=0;retryAt=0;}
+    }catch(err){if(valid(e)){failures++;retryAt=Date.now()+Math.min(15000,2500*2**Math.min(failures,3));message.textContent='Relay: '+clean(err.message)+' · retrying';}}
     finally{busy=false;if(active)schedule(epoch);}
   }
   async function disconnect(reason){
@@ -342,7 +342,7 @@
     if(!ev.isTrusted||active||busy||closed)return;
     const blocked=connectionBlock();if(blocked){message.textContent=blocked;reopen.hidden=!cleanDestination(location.href);return;}const target=page();
     if(typeof GM==='undefined'||typeof GM.xmlHttpRequest!=='function'){message.textContent='Userscripts network permission unavailable.';return;}
-    start.disabled=true;bg.disabled=true;busy=true;failures=0;const e=++epoch,id=uuid(),background=bg.checked;
+    start.disabled=true;bg.disabled=true;busy=true;failures=0;retryAt=0;const e=++epoch,id=uuid(),background=bg.checked;
     try{
       const rows=await api('POST','/safari_sessions_v06?select=id,expires_at',{id,device_id:DEVICE,target});
       if(e!==epoch||closed||page()!==target||document.visibilityState!=='visible'||rows.length!==1||rows[0].id!==id){try{await api('PATCH','/safari_sessions_v06?id=eq.'+id+'&state=eq.active&select=id',{state:'closed'});}catch{}throw Error('Session could not be opened');}
