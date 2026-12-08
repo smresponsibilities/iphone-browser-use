@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.0 (experimental)
+
+- Device-bound, expiring foreground sessions with automatic public reads after local consent.
+- Separate approval and outcome receipts for draft actions.
+- Optional WebSocket wake/receipt signals, with paired HTTPS queue fallback.
+- Physical iPhone and hosted transport verification pending.
+
+
 ## 0.5.1
 
 - Optional five-minute foreground command reception; per-command approval preserved.

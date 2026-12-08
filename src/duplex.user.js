@@ -230,7 +230,7 @@
     }catch{closeSocket();}
   }
   function schedule(e,delay){
-    if(!valid(e)||busy||pending)return;
+    if(!valid(e)||busy){if(active&&e===epoch&&(Date.now()>=active.until||page()!==active.target))disconnect('Session expired or page changed.');return;}
     clearTimeout(timer);timer=setTimeout(()=>pump(e),Math.max(delay??(joined?10000:2500),Math.max(0,1000-(Date.now()-lastFetch))));
   }
   async function pulse(e){
@@ -249,18 +249,20 @@
     try{await api('PATCH','/safari_commands_v06?id=eq.'+c.id+'&session_id=eq.'+active.id+'&outcome=is.null&select=id',{outcome:{status}});signal('receipt');}catch{message.textContent='Action completed or attempted locally; final receipt failed. Inspect the page.';}
   }
   async function pump(e){
-    if(!valid(e)){if(active&&e===epoch&&Date.now()>=active.until)disconnect('Session expired.');return;}
-    if(busy||pending)return;
+    if(!valid(e)){if(active&&e===epoch&&(Date.now()>=active.until||page()!==active.target))disconnect('Session expired or page changed.');return;}
+    if(busy)return;
     busy=true;lastFetch=Date.now();
     try{
       if(!await pulse(e)){if(valid(e))disconnect('Session closed by operator.');return;}
+      if(pending)return;
       const rows=await api('GET','/safari_commands_v06?select=id,session_id,action,target,expires_at,payload,result&session_id=eq.'+active.id+'&result=is.null&order=created_at.asc&limit=10');
       if(!valid(e))return;
       const cmds=selectCommands(rows,active.target).filter(c=>c.session_id===active.id);
       message.textContent=(joined?'Connected · WebSocket signals':'Connected · HTTPS fallback')+' · '+active.target;
       for(const c of cmds){
         if(!valid(e)||!validate(c,active.target))break;
-        const data=snapshot(c,document,active.target);
+        let data;
+        try{data=snapshot(c,document,active.target);}catch{if(!await receipt(e,c,{status:'unavailable',reason:'Cannot safely preview this action on the current page.'}))break;continue;}
         if(AUTO.has(c.action)){
           if(!await receipt(e,c,data))break;
           message.textContent='Sent '+c.action+' · '+(joined?'WebSocket signals':'HTTPS fallback');
@@ -271,7 +273,7 @@
         }
       }
     }catch(err){if(valid(e))message.textContent='Relay: '+clean(err.message)+' · retrying';}
-    finally{busy=false;if(valid(e)&&!pending)schedule(e);}
+    finally{busy=false;if(valid(epoch))schedule(epoch);}
   }
   async function disconnect(reason){
     const prior=active;epoch++;active=null;clearTimeout(timer);closeSocket();clearAction();draftHistory.clear();start.hidden=false;start.disabled=false;stop.hidden=true;message.textContent=reason;
@@ -284,16 +286,16 @@
     start.disabled=true;busy=true;const e=++epoch,id=uuid();
     try{
       const rows=await api('POST','/safari_sessions_v06?select=id,expires_at',{id,device_id:DEVICE,target});
-      if(e!==epoch||closed||page()!==target||document.visibilityState!=='visible'||rows.length!==1||rows[0].id!==id)throw Error('Session could not be opened');
+      if(e!==epoch||closed||page()!==target||document.visibilityState!=='visible'||rows.length!==1||rows[0].id!==id){try{await api('PATCH','/safari_sessions_v06?id=eq.'+id+'&state=eq.active&select=id',{state:'closed'});}catch{}throw Error('Session could not be opened');}
       ALLOWED.add(target);active={id,target,until:Date.parse(rows[0].expires_at)};
       if(!Number.isFinite(active.until)||active.until<=Date.now()||active.until>Date.now()+610000)throw Error('Invalid session expiry');
       start.hidden=true;stop.hidden=false;message.textContent='Connected. Send commands from ChatGPT; public reads are automatic.';
       connectSocket(e);
-    }catch(err){if(e===epoch){active=null;message.textContent='Connect failed: '+clean(err.message)+'. Ask the operator to approve this exact URL.';}}
+    }catch(err){if(e===epoch){active=null;closeSocket();message.textContent='Connect failed: '+clean(err.message)+'. Ask the operator to approve this exact URL.';}}
     finally{busy=false;start.disabled=false;if(valid(e))schedule(e,0);}
   });
   approve.addEventListener('click',async ev=>{
-    if(!ev.isTrusted||busy||!pending)return;
+    if(!ev.isTrusted||busy||!pending||folded)return;
     const p=pending,e=p.e;if(!valid(e)){clearAction();return;}
     busy=true;approve.disabled=skip.disabled=true;
     try{
@@ -305,18 +307,19 @@
       else if(p.c.action==='navigate'){await outcome(e,p.c,'navigation_requested');if(valid(e)&&pageState(document)==='ready'&&validate(p.c,active.target)){await disconnect('Navigating to approved destination.');location.assign(p.c.target);}}
       else{message.textContent='Receipt sent.';}
     }catch(err){if(valid(e)){await outcome(e,p.c,'failed_or_partial');message.textContent='Action stopped: '+clean(err.message);}}
-    finally{busy=false;approve.disabled=skip.disabled=false;clearAction();if(valid(e))schedule(e,0);}
+    finally{busy=false;approve.disabled=skip.disabled=false;clearAction();if(valid(epoch))schedule(epoch,0);}
   });
   skip.addEventListener('click',async ev=>{
-    if(!ev.isTrusted||busy||!pending)return;const p=pending;busy=true;try{await receipt(p.e,p.c,{status:'declined'});}catch{}finally{busy=false;clearAction();if(valid(p.e))schedule(p.e,0);}
+    if(!ev.isTrusted||busy||!pending||folded)return;const p=pending;busy=true;try{await receipt(p.e,p.c,{status:'declined'});}catch{}finally{busy=false;clearAction();if(valid(epoch))schedule(epoch,0);}
   });
   stop.addEventListener('click',ev=>{if(ev.isTrusted)disconnect('Disconnected.');});
-  fold.addEventListener('click',ev=>{if(!ev.isTrusted)return;folded=!folded;message.hidden=folded;preview.hidden=folded||!pending;approve.hidden=skip.hidden=folded||!pending;start.hidden=folded||!!active;stop.hidden=folded||!active;fold.textContent=folded?'Open bridge':'Minimize';});
+  fold.addEventListener('click',ev=>{if(!ev.isTrusted)return;folded=!folded;message.hidden=folded;preview.hidden=folded||!pending;approve.hidden=skip.hidden=folded||!pending;start.hidden=folded||!!active;stop.hidden=!active;fold.textContent=folded?'Open bridge':'Minimize';});
   document.addEventListener('visibilitychange',()=>{
     if(!active)return;
-    if(document.visibilityState!=='visible'){clearTimeout(timer);closeSocket();clearAction();epoch++;busy=false;message.textContent='Paused while Safari is hidden.';}
+    if(document.visibilityState!=='visible'){clearTimeout(timer);closeSocket();clearAction();epoch++;message.textContent='Paused while Safari is hidden.';}
     else if(Date.now()<active.until&&page()===active.target){const e=++epoch;connectSocket(e);schedule(e,0);}
     else disconnect('Session expired or page changed.');
   });
   window.addEventListener('pagehide',()=>{closed=true;disconnect('Page closed.');});
+  window.addEventListener('pageshow',e=>{if(e.persisted){closed=false;message.textContent='Connect again to resume after page restore.';}});
 })();

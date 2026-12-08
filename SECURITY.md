@@ -30,3 +30,7 @@ Draft verification uses an in-memory cache of locally approved writes tied to th
 The optional dynamic mode expands the extension's match pattern. It does not grant Safari site permission itself; grant access only on the intended site, not All Websites. The page can still spoof or obscure extension UI, so use trusted public sites and inspect the exact preview. A closed shadow root is not an authentication boundary. Dynamic URL restrictions are conservative and not a substitute for user judgment.
 
 Live reception is opt-in, bounded to five minutes and the same visible page. It only fetches queued commands; it does not send page content without a separate trusted approval. Stop does not cancel an already dispatched network request. No background execution or session persistence.
+
+## Experimental v0.6 sessions
+
+Read-only command results may be sent without per-command taps only after an explicit ten-minute consent on one exact public page. The device pairing secret remains in the private installer. Session, queue and receipt data use RLS-protected HTTPS. The optional public WebSocket channel sends empty activity hints; it is not private or authoritative, and can disclose activity timing. Anyone with topic access can spoof a wake signal, so the browser ignores payloads and rate-limits checks. No changes to project-wide Realtime access settings are required. Browser visibility pauses work; an in-flight request cannot be undone. User-approved writes and navigation remain separately gated.

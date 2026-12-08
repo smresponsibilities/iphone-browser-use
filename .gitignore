@@ -3,3 +3,5 @@ private-build/
 .env*
 __pycache__/
 *.local
+
+private-build-v06/
