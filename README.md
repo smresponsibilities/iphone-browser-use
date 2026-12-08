@@ -146,3 +146,5 @@ On an approved public page, tap **Start live command reception**. For up to five
 ## Experimental interactive session (v0.6)
 
 See [interactive session setup](docs/duplex.md). Automatic public-page reads after local consent, session-bound commands, explicit action approval and optional WebSocket signals. The existing v0.5 installer is unchanged.
+
+If a chat reaches its context or usage limit, see [recovering an interrupted session](docs/recovery.md). Browser access is independent of the conversation, but ChatGPT limits still apply. Do not automatically replay uncertain actions.
