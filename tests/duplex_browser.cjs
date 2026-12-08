@@ -10,12 +10,13 @@ try{
  await p.goto(url);
  await p.evaluate(fallback=>{
   const attach=Element.prototype.attachShadow;Element.prototype.attachShadow=function(o){const r=attach.call(this,o);window.bridgeRoot=r;return r;};
-  window.mock={session:null,rows:[],requests:0,submits:0,frames:[],ws:null,opened:[]};
+  window.mock={session:null,rows:[],requests:0,submits:0,frames:[],ws:null,opened:[],closed:[],confirmClose:false};
   document.addEventListener('submit',e=>{e.preventDefault();mock.submits++;});
   window.WebSocket=class{constructor(){this.readyState=0;mock.ws=this;if(!fallback)setTimeout(()=>{this.readyState=1;this.onopen?.();},10);}send(raw){const m=JSON.parse(raw);mock.frames.push(m);if(m.event==='phx_join')setTimeout(()=>this.onmessage?.({data:JSON.stringify({topic:m.topic,event:'phx_reply',ref:'join',payload:{status:'ok'}})}),10);}close(){this.readyState=3;this.onclose?.();}};
-  window.GM={openInTab:async (url,background)=>{mock.opened.push({url,background});return {id:1};},xmlHttpRequest:async req=>{mock.requests++;const u=new URL(req.url),b=req.data?JSON.parse(req.data):null,reply=data=>({status:200,responseText:JSON.stringify(data)});
+  window.confirm=()=>mock.confirmClose;
+  window.GM={closeTab:async (...args)=>{mock.closed.push(args);},openInTab:async (url,background)=>{mock.opened.push({url,background});return {id:1};},xmlHttpRequest:async req=>{mock.requests++;const u=new URL(req.url),b=req.data?JSON.parse(req.data):null,reply=data=>({status:200,responseText:JSON.stringify(data)});
    if(u.pathname.endsWith('safari_sessions_v06')){if(req.method==='POST'){mock.session={...b,state:'active',expires_at:new Date(Date.now()+600000).toISOString()};return reply([mock.session]);}if(mock.session?.state!=='active')return reply([]);Object.assign(mock.session,b);return reply([{id:mock.session.id}]);}
-   if(req.method==='GET')return reply(mock.rows.filter(r=>r.result===null&&Date.parse(r.expires_at)>Date.now()));
+   if(req.method==='GET'){const filter=u.searchParams.get('action');return reply(mock.rows.filter(r=>r.session_id===mock.session.id&&r.result===null&&Date.parse(r.expires_at)>Date.now()&&(!filter||filter.slice(4,-1).split(',').includes(r.action))).slice(0,10));}
    const id=u.searchParams.get('id').slice(3),row=mock.rows.find(r=>r.id===id);if(!row)return reply([]);Object.assign(row,b);return reply([{id}]);
   }};
  },fallback);
@@ -48,6 +49,13 @@ try{
  assert.equal(await p.evaluate(id=>mock.rows.find(x=>x.id===id).outcome.status,nav),'new_tab_requested');
  assert.equal(p.url(),url);
  console.log('PASS locally approved new tab, exact target, source tab retained');
+ const navFront=await queue('navigate',{from:url},url+'about/');
+ await p.waitForFunction(()=>bridgeRoot.textContent.includes('Review navigate'));
+ await tap('Approve & open foreground tab');
+ await p.waitForFunction(()=>mock.opened.length===2);
+ assert.deepEqual(await p.evaluate(()=>mock.opened[1]),{url:url+'about/',background:false});
+ assert.equal(await p.evaluate(id=>mock.rows.find(x=>x.id===id).outcome.status,navFront),'new_tab_requested');
+ console.log('PASS foreground-tab option with visible approval');
  await tap('Disconnect');await p.waitForFunction(()=>mock.session.state==='closed');const n=await p.evaluate(()=>mock.requests);await p.waitForTimeout(3000);assert.equal(await p.evaluate(()=>mock.requests),n);
  console.log('PASS disconnect stops session traffic');
  // Simulate browser visibility transitions; not a physical iOS suspension test.
@@ -57,14 +65,22 @@ try{
  const blocked=await queue('navigate',{from:url},url+'about/');
  await p.waitForFunction(()=>bridgeRoot.textContent.includes('Review navigate'));
  await p.evaluate(()=>{window.testVisibility='hidden';document.dispatchEvent(new Event('visibilitychange'));});
+ for(let i=0;i<10;i++)await queue('navigate',{from:url},url+'about/');
  const read=await queue('read_title');
  await p.waitForFunction(id=>mock.rows.find(x=>x.id===id)?.result?.title==='Public listing',read,{timeout:25000});
  assert.equal(await p.evaluate(id=>mock.rows.find(x=>x.id===id).result,blocked),null);
- assert.equal(await p.evaluate(()=>mock.opened.length),1);
+ assert.equal(await p.evaluate(()=>mock.opened.length),2);
  await p.evaluate(()=>{window.testVisibility='visible';document.dispatchEvent(new Event('visibilitychange'));});
  await p.waitForFunction(()=>bridgeRoot.textContent.includes('Review navigate'));
  await tap('Skip action');await p.waitForFunction(id=>mock.rows.find(x=>x.id===id)?.result?.status==='declined',blocked);
- await tap('Disconnect');await p.waitForFunction(()=>mock.session.state==='closed');
- console.log('PASS opt-in hidden reads; navigation stays pending until visible approval');
+ console.log('PASS opt-in hidden reads even behind ten queued navigation requests');
+ assert.equal(await p.evaluate(()=>bridgeRoot.textContent.includes(mock.session.id)),true);
+ await tap('Disconnect & close this tab');assert.equal(await p.evaluate(()=>mock.closed.length),0);
+ assert.equal(await p.evaluate(()=>mock.session.state),'active');
+ await p.evaluate(()=>{mock.confirmClose=true;});
+ await tap('Disconnect & close this tab');await p.waitForFunction(()=>mock.closed.length===1);
+ assert.deepEqual(await p.evaluate(()=>mock.closed),[[]]);
+ await p.waitForFunction(()=>mock.session.state==='closed');
+ console.log('PASS local close confirmation; only caller tab, no arbitrary ID');
 }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
