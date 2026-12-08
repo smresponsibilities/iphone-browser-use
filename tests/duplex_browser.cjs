@@ -1,9 +1,12 @@
-const assert=require('node:assert/strict'),fs=require('node:fs'),{chromium}=require('playwright-core');
+const assert=require('node:assert/strict'),fs=require('node:fs'),{chromium,webkit}=require('playwright-core');
 const source=fs.readFileSync('src/duplex.user.js','utf8').replaceAll('PROJECT_REF','abcdefghijklmnopqrst').replace('PUBLISHABLE_KEY','sb_publishable_test').replace('PRIVATE_PAIRING_TOKEN','a'.repeat(64)).replace('DEVICE_UUID','11111111-1111-4111-8111-111111111111').replace('WAKE_TOPIC','iphone-v06-'+ 'a'.repeat(32));
 const url='https://example.org/';
 const fallback=process.env.BRIDGE_TEST_FALLBACK==='1';
 (async()=>{
-const browser=await chromium.launch({executablePath:process.env.CHROME_BIN||'/usr/bin/google-chrome',headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
+const engine=process.env.BRIDGE_BROWSER||'chromium';
+assert.ok(['chromium','webkit'].includes(engine));
+const browser=engine==='webkit'?await webkit.launch({headless:true}):await chromium.launch({executablePath:process.env.CHROME_BIN||'/usr/bin/google-chrome',headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
+console.log('Engine: '+engine);
 try{
  const p=await browser.newPage({viewport:{width:430,height:932},isMobile:true,hasTouch:true});
  await p.route('**/*',r=>r.request().url()===url?r.fulfill({contentType:'text/html',body:'<!doctype html><title>Public listing</title><main><h1>Public project</h1><form><label for="website">Project website</label><input id="website" name="website" type="url"><button>Submit</button></form></main>'}):r.abort());
