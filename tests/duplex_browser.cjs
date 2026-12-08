@@ -10,7 +10,7 @@ console.log('Engine: '+engine);
 try{
  const p=await browser.newPage({viewport:{width:430,height:932},isMobile:true,hasTouch:true});
  p.on('pageerror',err=>console.error('Page exception:',err.message));
- await p.route('**/*',r=>r.request().url()===url?r.fulfill({contentType:'text/html',body:'<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Public listing</title><main><h1>Public project</h1><form><label for="website">Project website</label><input id="website" name="website" type="url"><button>Submit</button></form></main>'}):r.abort());
+ await p.route('**/*',r=>r.request().url()===url?r.fulfill({contentType:'text/html',body:'<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Public listing</title><main><h1>Public project</h1><h2>Visible section<span style="display:none">PRIVATE_MARKER</span></h2><h3 hidden>HIDDEN_HEADING</h3><a href="https://public.example.com/">Public link</a><a hidden href="https://hidden.example.com/">Hidden link</a><form><a href="https://form.example.com/">Form link</a><label for="website">Project website</label><input id="website" name="website" type="url"><button>Submit</button></form></main>'}):r.abort());
  await p.goto(url);
  await p.evaluate(fallback=>{
   const attach=Element.prototype.attachShadow;Element.prototype.attachShadow=function(o){const r=attach.call(this,o);window.bridgeRoot=r;return r;};
@@ -44,11 +44,16 @@ try{
  const title=await queue('read_title');await p.waitForFunction(id=>mock.rows.find(x=>x.id===id)?.result?.title==='Public listing',title);
  if(!fallback)assert.ok(await p.evaluate(()=>mock.frames.some(x=>x.payload?.event==='receipt')));else await p.waitForFunction(()=>mock.ws?.readyState===3);
  console.log(fallback?'PASS automatic read over HTTPS with stuck socket':'PASS automatic read after local consent; WebSocket wake and receipt signals');
+ const headings=await queue('read_headings');await p.waitForFunction(id=>mock.rows.find(x=>x.id===id)?.result,headings);
+ assert.deepEqual(await p.evaluate(id=>mock.rows.find(x=>x.id===id).result.headings,headings),['Public project','Visible section']);
+ const links=await queue('read_links');await p.waitForFunction(id=>mock.rows.find(x=>x.id===id)?.result,links);
+ assert.deepEqual(await p.evaluate(id=>mock.rows.find(x=>x.id===id).result.links,links),['https://public.example.com/']);
+ console.log('PASS hidden descendants, hidden links and form links excluded');
  await tap('Copy session checkpoint');
  await p.waitForFunction(()=>mock.clipboard.length===1);
  const saved=await p.evaluate(()=>({data:JSON.parse(mock.clipboard[0].data),type:mock.clipboard[0].type,id:mock.session.id}));
  assert.deepEqual(Object.keys(saved.data).sort(),['version','session_id','target','expires_at','background_reads','connection','last_command_id','last_action','last_status'].sort());
- assert.equal(saved.data.session_id,saved.id);assert.equal(saved.data.last_command_id,title);assert.equal(saved.data.last_status,'receipt_recorded');assert.equal(saved.type,'text/plain');
+ assert.equal(saved.data.session_id,saved.id);assert.equal(saved.data.last_command_id,links);assert.equal(saved.data.last_status,'receipt_recorded');assert.equal(saved.type,'text/plain');
  assert.equal(saved.data.background_reads,false);
  console.log('PASS local clipboard checkpoint contains IDs and status only');
  await p.evaluate(()=>{Object.defineProperty(document,'visibilityState',{configurable:true,get:()=>window.testVisibility||'visible'});window.testVisibility='hidden';document.dispatchEvent(new Event('visibilitychange'));});
