@@ -1,0 +1,7 @@
+private-build/
+*.zip
+.env*
+__pycache__/
+*.local
+
+private-build-v06/
