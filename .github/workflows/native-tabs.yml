@@ -1,0 +1,27 @@
+name: Native tab prototype
+on:
+  push:
+    paths: ['native/**','tests/native_tabs.test.cjs','.github/workflows/native-tabs.yml']
+  pull_request:
+    paths: ['native/**','tests/native_tabs.test.cjs','.github/workflows/native-tabs.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          node --check native/broker.js
+          node --check native/background.js
+          node --check native/popup.js
+          node --test tests/native_tabs.test.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-extension-prototype
+          path: native/
+          retention-days: 7
