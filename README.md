@@ -138,3 +138,7 @@ Security challenges return a status instead of empty fields. Minimize the panel,
 `fill_batch` accepts up to four distinct field payloads in a `fields` array. Review all text before approval. It prechecks all fields, then inserts in order; a site change may cause a partial write, so inspect the result. `verify_fields` accepts the same field descriptors without text and reports whether a field still matches an approved draft written during this page load, or empty/nonempty/unavailable when no matching local history exists. Never returns raw field values. No events or submissions are triggered by the script.
 
 Inspection diagnostics include bounded counts of native controls and forms; they never include form values. If a new page changes its URL through client-side routing, refresh and explicitly approve the new exact URL.
+
+### Live reception (v0.5.1)
+
+On an approved public page, tap **Start live command reception**. For up to five minutes the bridge checks for pending commands every three seconds while the page is visible. Each result, navigation or draft still requires a separate approval. Polling pauses while a preview is pending and stops on page hide, minimize, stop, expiry or request error. This is foreground polling, not a persistent WebSocket or an iOS background service. ChatGPT must still query receipts in its own active turn. No automatic page-data transfer or submission.

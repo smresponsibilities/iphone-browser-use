@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.1
+
+- Optional five-minute foreground command reception; per-command approval preserved.
+- Split command fetch into exact-target and navigation queries to simplify REST filtering.
+- Stop polling when the page becomes hidden or the user stops/minimizes the panel.
+
+
 ## 0.5.0
 
 - Challenge and sensitive-page diagnostics, accessible labels and project-related placeholders.

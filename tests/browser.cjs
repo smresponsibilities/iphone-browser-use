@@ -88,8 +88,13 @@ const fill=()=>make('fill_field',{form:0,field:0,label:'Project website',type:'u
     assert.equal(await dynamic.evaluate(()=>[...bridgeRoot.querySelectorAll('button')].find(b=>b.textContent==='Check for commands').disabled),true);
     let pos=await button('Approve this public page');await dynamic.touchscreen.tap(pos.x,pos.y);
     pos=await button('Check for commands');await dynamic.touchscreen.tap(pos.x,pos.y);
-    await dynamic.waitForFunction(()=>window.gets===1);
+    await dynamic.waitForFunction(()=>window.gets===2);
     console.log('PASS dynamic page is inert before trusted local approval');
+    pos=await button('Start live command reception');await dynamic.touchscreen.tap(pos.x,pos.y);
+    await dynamic.waitForFunction(()=>window.gets>=4,{},{timeout:10000});
+    pos=await button('Stop live reception');await dynamic.touchscreen.tap(pos.x,pos.y);
+    const stoppedGets=await dynamic.evaluate(()=>window.gets);await dynamic.waitForTimeout(3300);assert.equal(await dynamic.evaluate(()=>window.gets),stoppedGets);
+    console.log('PASS live reception checks automatically and stops on command');
     await dynamic.close();
   }finally{await browser.close();}
 })().catch(err=>{console.error(err);process.exitCode=1;});

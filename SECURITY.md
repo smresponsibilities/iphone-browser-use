@@ -28,3 +28,5 @@ Optional broad script matching is off by default. A new public URL requires a lo
 Draft verification uses an in-memory cache of locally approved writes tied to the same DOM node; it cannot compare arbitrary guessed values, does not persist across reloads, and never sends existing field values.
 
 The optional dynamic mode expands the extension's match pattern. It does not grant Safari site permission itself; grant access only on the intended site, not All Websites. The page can still spoof or obscure extension UI, so use trusted public sites and inspect the exact preview. A closed shadow root is not an authentication boundary. Dynamic URL restrictions are conservative and not a substitute for user judgment.
+
+Live reception is opt-in, bounded to five minutes and the same visible page. It only fetches queued commands; it does not send page content without a separate trusted approval. Stop does not cancel an already dispatched network request. No background execution or session persistence.

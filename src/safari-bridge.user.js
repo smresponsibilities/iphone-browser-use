@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name iPhoneBrowserUse — approval-only public page assistant
 // @namespace safari-bridge.local
-// @version 0.5.0
+// @version 0.5.1
 // @description Review public page text and project listing drafts. No automatic submissions.
 // @match https://example.org/*
 // @grant GM.xmlHttpRequest
@@ -189,12 +189,35 @@
   panel.style.cssText='max-width:340px;max-height:65vh;overflow:auto;margin:auto;padding:10px;border-radius:12px;background:#152b22;color:white;font:15px/1.4 system-ui;box-shadow:0 4px 18px #0005';
   const msg=document.createElement('div'), preview=document.createElement('pre'), list=document.createElement('select');
   list.style.cssText='display:block;width:100%;margin-top:8px;padding:10px;font:14px system-ui;color:#123324;background:white;border-radius:8px';list.hidden=true;
-  const label=document.createElement('div');label.textContent='iPhoneBrowserUse v0.5';label.style.cssText='font-weight:700;margin-bottom:6px';
+  const label=document.createElement('div');label.textContent='iPhoneBrowserUse v0.5.1';label.style.cssText='font-weight:700;margin-bottom:6px';
   preview.style.cssText='max-height:130px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:12px monospace';
   const makeButton=t=>{const b=document.createElement('button');b.textContent=t;b.style.cssText='display:block;width:100%;margin-top:8px;min-height:44px;padding:8px;border:0;border-radius:8px;background:#e0f7e7;color:#123324;font:600 15px system-ui;touch-action:manipulation;pointer-events:auto';return b;};
-  const activate=makeButton('Approve this public page'), check=makeButton('Check for commands'), approve=makeButton('Approve exact preview'), cancel=makeButton('Cancel preview'), minimize=makeButton('Minimize'), stop=makeButton('Stop / close'); approve.disabled=true;cancel.hidden=true;
-  msg.textContent='Public pages only. Page data is not sent until approval.'; panel.append(label,msg,activate,list,preview,check,approve,cancel,minimize,stop);const style=document.createElement('style');style.textContent='[hidden]{display:none!important}button:disabled{opacity:.55;cursor:not-allowed}';root.append(style,panel);(document.body||document.documentElement).append(host);
+  const live=makeButton('Start live command reception'), activate=makeButton('Approve this public page'), check=makeButton('Check for commands'), approve=makeButton('Approve exact preview'), cancel=makeButton('Cancel preview'), minimize=makeButton('Minimize'), stop=makeButton('Stop / close'); approve.disabled=true;cancel.hidden=true;
+  msg.textContent='Public pages only. Page data is not sent until approval.'; panel.append(label,msg,activate,live,list,preview,check,approve,cancel,minimize,stop);const style=document.createElement('style');style.textContent='[hidden]{display:none!important}button:disabled{opacity:.55;cursor:not-allowed}';root.append(style,panel);(document.body||document.documentElement).append(host);
   let halted=false, busy=false, pending=null, shown=null, page=null, pendingNode=null, candidates=[], minimized=false;
+  let sessionUntil=0, sessionPage=null, sessionTimer=null;
+  const endSession=()=>{sessionUntil=0;sessionPage=null;clearTimeout(sessionTimer);sessionTimer=null;live.textContent='Start live command reception';};
+  const scheduleSession=()=>{
+    clearTimeout(sessionTimer);
+    if(!sessionUntil)return;
+    if(halted||Date.now()>=sessionUntil||document.visibilityState!=='visible'||currentPage()!==sessionPage){endSession();return;}
+    sessionTimer=setTimeout(async()=>{
+      if(!sessionUntil||halted||Date.now()>=sessionUntil||document.visibilityState!=='visible'||currentPage()!==sessionPage){endSession();return;}
+      if(!pending&&!busy&&!minimized)await checkCommands(true);
+      scheduleSession();
+    },3000);
+  };
+  live.addEventListener('click',e=>{
+    if(!e.isTrusted||halted)return;
+    if(sessionUntil){endSession();msg.textContent='Live reception stopped.';return;}
+    const current=currentPage();
+    if(!current||pageState(document)!=='ready'||document.visibilityState!=='visible'){msg.textContent='Approve an exact public page before starting.';return;}
+    sessionPage=current;sessionUntil=Date.now()+300000;live.textContent='Stop live reception';
+    msg.textContent='Live reception for 5 minutes while this page is visible. Every command still requires approval.';
+    scheduleSession();
+  });
+  document.addEventListener('visibilitychange',()=>{if(document.visibilityState!=='visible')endSession();});
+  window.addEventListener('pagehide',endSession);
   const lockedPage=newPage&&!ALLOWED.has(newPage)?newPage:null;
   activate.hidden=!lockedPage;check.disabled=!!lockedPage;
   msg.setAttribute('role','status');msg.setAttribute('aria-live','polite');list.setAttribute('aria-label','Available commands');
@@ -223,18 +246,24 @@
   }
   list.addEventListener('change',e=>{if(e.isTrusted&&!busy&&!halted)showCandidate(Number(list.value));});
   cancel.addEventListener('click',e=>{if(!e.isTrusted||halted||busy)return;clearPreview();list.hidden=true;candidates=[];msg.textContent='Preview cancelled. Nothing sent.';});
-  minimize.addEventListener('click',e=>{if(!e.isTrusted||halted||busy)return;minimized=!minimized;clearPreview();candidates=[];list.hidden=true;for(const el of [msg,preview,check,approve,stop])el.hidden=minimized;activate.hidden=minimized||!lockedPage||ALLOWED.has(lockedPage);minimize.textContent=minimized?'Open iPhoneBrowserUse':'Minimize';if(!minimized)msg.textContent='Check for a command to begin.';});
-  stop.addEventListener('click',e=>{if(!e.isTrusted)return;halted=true;pending=null;shown=null;draftHistory.clear();host.remove();});
-  check.addEventListener('click',async e=>{
-    if(!e.isTrusted||halted||busy)return;busy=true;check.disabled=true;list.disabled=true;list.hidden=true;clearPreview();candidates=[];
+  minimize.addEventListener('click',e=>{if(!e.isTrusted||halted||busy)return;minimized=!minimized;clearPreview();candidates=[];list.hidden=true;for(const el of [msg,preview,check,approve,stop,live])el.hidden=minimized;if(minimized)endSession();activate.hidden=minimized||!lockedPage||ALLOWED.has(lockedPage);minimize.textContent=minimized?'Open iPhoneBrowserUse':'Minimize';if(!minimized)msg.textContent='Check for a command to begin.';});
+  stop.addEventListener('click',e=>{if(!e.isTrusted)return;endSession();halted=true;pending=null;shown=null;draftHistory.clear();host.remove();});
+  async function checkCommands(auto=false){
+    if(halted||busy||(auto&&(!sessionUntil||pending||currentPage()!==sessionPage)))return;busy=true;check.disabled=true;list.disabled=true;list.hidden=true;clearPreview();candidates=[];
     try {
       if(typeof GM==='undefined'||typeof GM.xmlHttpRequest!=='function')throw new Error('Userscripts network permission unavailable');
       const current=currentPage();if(!current)throw new Error('Page not approved');
-      const rows=await request('GET','?select=id,action,target,expires_at,payload,result&result=is.null&or=(target.eq.'+encodeURIComponent('"'+current+'"')+',and(action.eq.navigate,payload->>from.eq.'+encodeURIComponent('"'+current+'"')+'))&order=created_at.asc&limit=20');if(halted)return;
-      candidates=selectCommands(rows,current);if(!candidates.length){msg.textContent='No valid command for this page. Ask ChatGPT to queue one.';return;}
-      list.replaceChildren();candidates.forEach((cmd,i)=>{const option=document.createElement('option');option.value=String(i);option.textContent=cmd.action+' · '+cmd.target;list.append(option);});list.value='0';list.hidden=candidates.length<2;if(candidates[0].action==='inspect_fields')await waitForFields(document);if(!halted)showCandidate(0);
-    }catch(err){if(!halted)msg.textContent='Check failed: '+clean(err.message);}finally{busy=false;if(!halted){check.disabled=!!lockedPage&&!ALLOWED.has(lockedPage);list.disabled=false;}}
-  });
+      const base='?select=id,action,target,expires_at,payload,result&result=is.null&order=created_at.asc&limit=20';
+      const direct=await request('GET',base+'&target=eq.'+encodeURIComponent(current));
+      if(halted||(auto&&(!sessionUntil||currentPage()!==sessionPage)))return;
+      const nav=await request('GET',base+'&action=eq.navigate');
+      if(halted||(auto&&(!sessionUntil||currentPage()!==sessionPage)))return;
+      const rows=[...new Map([...direct,...nav].map(c=>[c.id,c])).values()];if(halted)return;
+      candidates=selectCommands(rows,current);if(!candidates.length){msg.textContent=auto?'Live reception active. No command for this page yet.':'No valid command for this page. Ask ChatGPT to queue one.';return;}
+      list.replaceChildren();candidates.forEach((cmd,i)=>{const option=document.createElement('option');option.value=String(i);option.textContent=cmd.action+' · '+cmd.target;list.append(option);});list.value='0';list.hidden=candidates.length<2;if(candidates[0].action==='inspect_fields')await waitForFields(document);if(!halted&&(!auto||(sessionUntil&&currentPage()===sessionPage)))showCandidate(0);
+    }catch(err){if(!halted)msg.textContent='Check failed: '+clean(err.message);if(auto)endSession();}finally{busy=false;if(!halted){check.disabled=!!lockedPage&&!ALLOWED.has(lockedPage);list.disabled=false;}}
+  }
+  check.addEventListener('click',e=>{if(e.isTrusted)checkCommands();});
   approve.addEventListener('click',async e=>{
     if(!e.isTrusted||halted||busy||!pending||approve.disabled)return;busy=true;approve.disabled=true;check.disabled=true;
     const cmd=pending, data=shown, expectedNode=pendingNode;pending=null;shown=null;cancel.hidden=true;list.hidden=true;list.disabled=true;candidates=[];
