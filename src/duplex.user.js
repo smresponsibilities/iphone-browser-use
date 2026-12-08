@@ -166,6 +166,7 @@
     return {text:chunks};
   }
   function semanticObservation(cmd,doc,current){
+    observed=null;
     const headings=[],links=[],fields=[],refs=new Map();
     // Reuse public-content restrictions; no DOM HTML, inputs, cookies, storage or full accessibility tree.
     const publicNode=el=>visible(el,doc)&&!el.closest('form,nav,aside,[contenteditable],dialog,[role="dialog"]')&&!el.querySelector('input,textarea,select,[contenteditable],[hidden],[aria-hidden="true"]');
@@ -195,8 +196,10 @@
       fields.push({ref,...meta});
     }
     const until=Math.min(Date.now()+120000,Date.parse(cmd.expires_at));
+    const result={format:'semantic_v1',observation_id:cmd.id,expires_at:new Date(until).toISOString(),target:current,title:clean(doc.title).slice(0,100),headings,links,fields};
+    if(until<=Date.now()||new TextEncoder().encode(JSON.stringify(result)).length>11000)return {status:'observation_unavailable'};
     observed={id:cmd.id,doc,target:current,until,fields:refs};
-    return {format:'semantic_v1',observation_id:cmd.id,expires_at:new Date(until).toISOString(),target:current,title:clean(doc.title).slice(0,100),headings,links,fields};
+    return result;
   }
   function validate(cmd, current, now = Date.now()) {
     return !!cmd && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(cmd.id) && ACTIONS.has(cmd.action) && eligibleURL(cmd.target)===cmd.target && eligibleURL(current)===current && ALLOWED.has(cmd.target) && ALLOWED.has(current) && (cmd.action === 'navigate' || cmd.target === current) && validPayload(cmd,current) && cmd.result === null && Date.parse(cmd.expires_at)>now && Date.parse(cmd.expires_at)<=now+3600000;
@@ -209,7 +212,7 @@
   }
   function snapshot(cmd, doc, current) {
     const state=pageState(doc);
-    if(state!=='ready'){if(isDraft(cmd))throw new Error('Page requires manual attention. No draft inserted.');return {status:state};}
+    if(state!=='ready'){observed=null;if(isDraft(cmd))throw new Error('Page requires manual attention. No draft inserted.');return {status:state};}
     switch(cmd.action) {
       case 'read_title': return {title:clean(doc.title)};
       case 'read_headings': return {headings:[...doc.querySelectorAll('main h1,main h2,main h3,body > h1,body > h2')].filter(e=>visible(e,doc)&&!e.closest('form,nav,aside,[contenteditable],[hidden],dialog,[role="dialog"]')&&!e.querySelector('input,textarea,select,[contenteditable],[hidden],[aria-hidden="true"]')).slice(0,20).map(e=>clean(e.innerText)).filter(Boolean)};
