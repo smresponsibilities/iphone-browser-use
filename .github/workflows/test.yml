@@ -54,3 +54,21 @@ jobs:
             CONTRIBUTING.md
             LICENSE
           retention-days: 7
+
+  webkit-regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --ignore-scripts --package-lock=false playwright-core@1.55.0
+      - run: npx playwright-core install --with-deps webkit
+      - run: node tests/duplex_browser.cjs
+        env:
+          BRIDGE_BROWSER: webkit
+      - run: node tests/duplex_browser.cjs
+        env:
+          BRIDGE_BROWSER: webkit
+          BRIDGE_TEST_FALLBACK: '1'

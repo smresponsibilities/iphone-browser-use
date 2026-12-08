@@ -1,33 +1,76 @@
-const assert=require('node:assert/strict'),fs=require('node:fs'),{chromium}=require('playwright-core');
+const assert=require('node:assert/strict'),fs=require('node:fs'),{chromium,webkit}=require('playwright-core');
 const source=fs.readFileSync('src/duplex.user.js','utf8').replaceAll('PROJECT_REF','abcdefghijklmnopqrst').replace('PUBLISHABLE_KEY','sb_publishable_test').replace('PRIVATE_PAIRING_TOKEN','a'.repeat(64)).replace('DEVICE_UUID','11111111-1111-4111-8111-111111111111').replace('WAKE_TOPIC','iphone-v06-'+ 'a'.repeat(32));
 const url='https://example.org/';
 const fallback=process.env.BRIDGE_TEST_FALLBACK==='1';
 (async()=>{
-const browser=await chromium.launch({executablePath:process.env.CHROME_BIN||'/usr/bin/google-chrome',headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
+const engine=process.env.BRIDGE_BROWSER||'chromium';
+assert.ok(['chromium','webkit'].includes(engine));
+const browser=engine==='webkit'?await webkit.launch({headless:true}):await chromium.launch({executablePath:process.env.CHROME_BIN||'/usr/bin/google-chrome',headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
+console.log('Engine: '+engine);
 try{
  const p=await browser.newPage({viewport:{width:430,height:932},isMobile:true,hasTouch:true});
- await p.route('**/*',r=>r.request().url()===url?r.fulfill({contentType:'text/html',body:'<!doctype html><title>Public listing</title><main><h1>Public project</h1><form><label for="website">Project website</label><input id="website" name="website" type="url"><button>Submit</button></form></main>'}):r.abort());
+ p.on('pageerror',err=>console.error('Page exception:',err.message));
+ await p.route('**/*',r=>r.request().url()===url?r.fulfill({contentType:'text/html',body:'<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Public listing</title><main><h1>Public project</h1><h2>Visible section<span style="display:none">PRIVATE_MARKER</span></h2><h3 hidden>HIDDEN_HEADING</h3><a href="https://public.example.com/">Public link</a><a hidden href="https://hidden.example.com/">Hidden link</a><form><a href="https://form.example.com/">Form link</a><label for="website">Project website</label><input id="website" name="website" type="url"><button>Submit</button></form></main>'}):r.abort());
  await p.goto(url);
  await p.evaluate(fallback=>{
   const attach=Element.prototype.attachShadow;Element.prototype.attachShadow=function(o){const r=attach.call(this,o);window.bridgeRoot=r;return r;};
-  window.mock={session:null,rows:[],requests:0,submits:0,frames:[],ws:null,opened:[],closed:[],confirmClose:false};
+  window.mock={session:null,rows:[],requests:0,submits:0,frames:[],ws:null,opened:[],closed:[],confirmClose:false,clipboard:[],badExpiry:false,failGet:0,failedAt:[],recoveredAt:null};
   document.addEventListener('submit',e=>{e.preventDefault();mock.submits++;});
   window.WebSocket=class{constructor(){this.readyState=0;mock.ws=this;if(!fallback)setTimeout(()=>{this.readyState=1;this.onopen?.();},10);}send(raw){const m=JSON.parse(raw);mock.frames.push(m);if(m.event==='phx_join')setTimeout(()=>this.onmessage?.({data:JSON.stringify({topic:m.topic,event:'phx_reply',ref:'join',payload:{status:'ok'}})}),10);}close(){this.readyState=3;this.onclose?.();}};
   window.confirm=()=>mock.confirmClose;
-  window.GM={closeTab:async (...args)=>{mock.closed.push(args);},openInTab:async (url,background)=>{mock.opened.push({url,background});return {id:1};},xmlHttpRequest:async req=>{mock.requests++;const u=new URL(req.url),b=req.data?JSON.parse(req.data):null,reply=data=>({status:200,responseText:JSON.stringify(data)});
-   if(u.pathname.endsWith('safari_sessions_v06')){if(req.method==='POST'){mock.session={...b,state:'active',expires_at:new Date(Date.now()+600000).toISOString()};return reply([mock.session]);}if(mock.session?.state!=='active')return reply([]);Object.assign(mock.session,b);return reply([{id:mock.session.id}]);}
-   if(req.method==='GET'){const filter=u.searchParams.get('action');return reply(mock.rows.filter(r=>r.session_id===mock.session.id&&r.result===null&&Date.parse(r.expires_at)>Date.now()&&(!filter||filter.slice(4,-1).split(',').includes(r.action))).slice(0,10));}
+  window.GM={setClipboard:async (data,type)=>{mock.clipboard.push({data,type});return true;},closeTab:async (...args)=>{mock.closed.push(args);},openInTab:async (url,background)=>{mock.opened.push({url,background});return {id:1};},xmlHttpRequest:async req=>{mock.requests++;const u=new URL(req.url),b=req.data?JSON.parse(req.data):null,reply=data=>({status:200,responseText:JSON.stringify(data)});
+   if(u.pathname.endsWith('safari_sessions_v06')){if(req.method==='POST'){mock.session={...b,state:'active',expires_at:new Date(Date.now()+(mock.badExpiry?900000:600000)).toISOString()};return reply([mock.session]);}if(mock.session?.state!=='active')return reply([]);Object.assign(mock.session,b);return reply([{id:mock.session.id}]);}
+   if(req.method==='GET'){if(mock.failGet>0){mock.failGet--;mock.failedAt.push(Date.now());return {status:503,responseText:'{}'};}if(mock.failedAt.length&&mock.recoveredAt===null)mock.recoveredAt=Date.now();const filter=u.searchParams.get('action');return reply(mock.rows.filter(r=>r.session_id===mock.session.id&&r.result===null&&Date.parse(r.expires_at)>Date.now()&&(!filter||filter.slice(4,-1).split(',').includes(r.action))).slice(0,10));}
    const id=u.searchParams.get('id').slice(3),row=mock.rows.find(r=>r.id===id);if(!row)return reply([]);Object.assign(row,b);return reply([{id}]);
   }};
  },fallback);
  await p.addScriptTag({content:source});
- const tap=async t=>{const r=await p.evaluate(t=>{const b=[...bridgeRoot.querySelectorAll('button')].find(b=>b.textContent===t);if(!b||b.hidden||b.disabled)throw Error('button unavailable: '+t);const x=b.getBoundingClientRect();return {x:x.x+x.width/2,y:x.y+x.height/2};},t);await p.touchscreen.tap(r.x,r.y);};
+ const tap=async t=>{
+  const r=await p.evaluate(t=>{
+    const b=[...bridgeRoot.querySelectorAll('button')].find(b=>b.textContent===t);
+    if(!b||b.hidden||b.disabled)throw Error('button unavailable: '+t);
+    b.scrollIntoView({block:'center',inline:'nearest'});
+    const x=b.getBoundingClientRect(),cx=x.x+x.width/2,cy=x.y+x.height/2;
+    if(bridgeRoot.elementFromPoint(cx,cy)!==b)throw Error('Button center not hit-testable: '+t);
+    window.lastTap=null;b.addEventListener('click',ev=>{window.lastTap={trusted:ev.isTrusted,text:b.textContent};},{once:true});
+    return {x:cx,y:cy};
+  },t);
+  await p.touchscreen.tap(r.x,r.y);
+  await p.waitForFunction(()=>window.lastTap?.trusted===true,null,{timeout:5000});
+ };
  const queue=async(action,payload={},target=url)=>p.evaluate(({action,payload,target})=>{const r={id:crypto.randomUUID(),session_id:mock.session.id,action,target,payload,result:null,expires_at:new Date(Date.now()+120000).toISOString()};mock.rows.push(r);mock.ws?.onmessage?.({data:JSON.stringify({topic:'realtime:iphone-v06-'+'a'.repeat(32),event:'broadcast',payload:{event:'wake',payload:{untrusted:'ignored'}}})});return r.id;},{action,payload,target});
  assert.equal(await p.evaluate(()=>mock.requests),0);
- await tap('Connect & allow public reads');await p.waitForFunction(()=>mock.session);if(!fallback)await p.waitForFunction(()=>mock.frames.some(x=>x.event==='phx_join'));
+ await tap('Connect & allow public reads');try{await p.waitForFunction(()=>mock.session,null,{timeout:15000});}catch(err){console.error('Connect diagnostics:',await p.evaluate(()=>({panel:bridgeRoot.querySelector('[role=status]').textContent,visibility:document.visibilityState,requests:mock.requests,tap:window.lastTap,secure:isSecureContext,uuid:typeof crypto.randomUUID})));throw err;}if(!fallback)await p.waitForFunction(()=>mock.frames.some(x=>x.event==='phx_join'));
  const title=await queue('read_title');await p.waitForFunction(id=>mock.rows.find(x=>x.id===id)?.result?.title==='Public listing',title);
  if(!fallback)assert.ok(await p.evaluate(()=>mock.frames.some(x=>x.payload?.event==='receipt')));else await p.waitForFunction(()=>mock.ws?.readyState===3);
  console.log(fallback?'PASS automatic read over HTTPS with stuck socket':'PASS automatic read after local consent; WebSocket wake and receipt signals');
+ const headings=await queue('read_headings');await p.waitForFunction(id=>mock.rows.find(x=>x.id===id)?.result,headings);
+ assert.deepEqual(await p.evaluate(id=>mock.rows.find(x=>x.id===id).result.headings,headings),['Public project','Visible section']);
+ const links=await queue('read_links');await p.waitForFunction(id=>mock.rows.find(x=>x.id===id)?.result,links);
+ assert.deepEqual(await p.evaluate(id=>mock.rows.find(x=>x.id===id).result.links,links),['https://public.example.com/']);
+ console.log('PASS hidden descendants, hidden links and form links excluded');
+ await tap('Copy session checkpoint');
+ await p.waitForFunction(()=>mock.clipboard.length===1);
+ const saved=await p.evaluate(()=>({data:JSON.parse(mock.clipboard[0].data),type:mock.clipboard[0].type,id:mock.session.id}));
+ assert.deepEqual(Object.keys(saved.data).sort(),['version','session_id','target','expires_at','background_reads','connection','last_command_id','last_action','last_status'].sort());
+ assert.equal(saved.data.session_id,saved.id);assert.equal(saved.data.last_command_id,links);assert.equal(saved.data.last_status,'receipt_recorded');assert.equal(saved.type,'text/plain');
+ assert.equal(saved.data.background_reads,false);
+ console.log('PASS local clipboard checkpoint contains IDs and status only');
+ await p.evaluate(()=>{Object.defineProperty(document,'visibilityState',{configurable:true,get:()=>window.testVisibility||'visible'});window.testVisibility='hidden';document.dispatchEvent(new Event('visibilitychange'));});
+ const held=await queue('read_title');
+ const traffic=await p.evaluate(()=>mock.requests);await p.waitForTimeout(3500);
+ assert.equal(await p.evaluate(()=>mock.requests),traffic);
+ assert.equal(await p.evaluate(id=>mock.rows.find(x=>x.id===id).result,held),null);
+ await p.evaluate(()=>{window.testVisibility='visible';document.dispatchEvent(new Event('visibilitychange'));});
+ await p.waitForFunction(id=>mock.rows.find(x=>x.id===id)?.result?.title==='Public listing',held);
+ console.log('PASS default hidden mode stops traffic and resumes existing read without replay');
+ // A successful heartbeat must not reset a consecutive queue failure backoff.
+ await p.evaluate(()=>{mock.failGet=2;mock.failedAt=[];mock.recoveredAt=null;});
+ const afterError=await queue('read_title');
+ await p.waitForFunction(id=>mock.rows.find(x=>x.id===id)?.result?.title==='Public listing',afterError,{timeout:30000});
+ const intervals=await p.evaluate(()=>[mock.failedAt[1]-mock.failedAt[0],mock.recoveredAt-mock.failedAt[1]]);
+ assert.ok(intervals[0]>=4500&&intervals[1]>=9500,'retry backoff was reset: '+JSON.stringify(intervals));
+ console.log('PASS increasing queue retry delay despite successful heartbeat');
  const fill=await queue('fill_field',{form:0,field:0,label:'Project website',type:'url',text:'https://example.org/about/'});
  await p.waitForFunction(()=>bridgeRoot.textContent.includes('Review fill_field'));
  assert.equal(await p.locator('#website').inputValue(),'');
@@ -82,5 +125,10 @@ try{
  assert.deepEqual(await p.evaluate(()=>mock.closed),[[]]);
  await p.waitForFunction(()=>mock.session.state==='closed');
  console.log('PASS local close confirmation; only caller tab, no arbitrary ID');
+ await p.evaluate(()=>{mock.badExpiry=true;});
+ await tap('Connect & allow public reads');
+ await p.waitForFunction(()=>bridgeRoot.textContent.includes('Invalid session expiry'));
+ assert.equal(await p.evaluate(()=>mock.session.state),'closed');
+ console.log('PASS invalid session expiry closes orphan server session');
 }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
