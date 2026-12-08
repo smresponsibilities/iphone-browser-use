@@ -30,3 +30,28 @@ test('batch checks all nodes before inserting any',()=>{const a=fixture(),b=fixt
 test('verify compares only locally approved drafts without exposing values',()=>{const {doc,el}=fixture();const {text,...meta}=fill.payload;const check={...cmd,payload:{fields:[meta]}};applyBatch(fill,doc,[el]);assert.equal(verifyFields(check,doc).fields[0].state,'matches_approved_draft');el.value='different';assert.equal(verifyFields(check,doc).fields[0].state,'changed_since_draft');assert.ok(!JSON.stringify(verifyFields(check,doc)).includes('different'));});
 
 test('new target syntax excludes encoded path and filter punctuation',()=>{for(const u of ['https://example.org/%2fsubmit','https://example.org/a,b','https://example.org/a(b)','https://example.org/a.b'])assert.equal(eligibleURL(u),null);});
+
+
+test('duplex URL recovery is navigation only to a clean allowlisted URL',()=>{
+  const vm=require('node:vm'),fs=require('node:fs'),path=require('node:path');
+  const source=fs.readFileSync(path.join(__dirname,'../src/duplex.user.js'),'utf8')
+    .replace("['https://example.org/','https://example.org/about/']",JSON.stringify(['https://shivammahajan.com/','https://shivammahajan.com/diypets/']))
+    .replace('const DYNAMIC = false','const DYNAMIC = true');
+  const prefix=source.slice(0,source.indexOf('  if(window.top!==window.self||privateHost(location.hostname)'));
+  const ctx=vm.createContext({URL,location:{},document:{visibilityState:'visible',title:'DIYPets',querySelector:()=>null}});
+  vm.runInContext(prefix+'globalThis.guard={page,cleanDestination,connectionBlock};})();',ctx);
+  const {page,cleanDestination,connectionBlock}=ctx.guard;
+  const check=(raw,clean,reason)=>{ctx.location=new URL(raw);assert.equal(cleanDestination(raw),clean);if(reason)assert.match(connectionBlock(),reason);else assert.equal(connectionBlock(),'');};
+  const root='https://shivammahajan.com/diypets/';
+  check(root,null);check(root+'?utm_source=chatgpt.com',root,/query parameters/);
+  check(root+'#projects',root,/fragment/);check(root+'?utm_source=chatgpt.com#projects',root,/query parameters and a fragment/);
+  check(root+'index.html',root,/path or format/);check(root.slice(0,-1),root,/approved URL/);
+  check('https://shivammahajan.com/login?x=y',null,/query parameters/);
+  check('https://shivammahajan.com/unapproved?x=y',null,/query parameters/);
+  check('https://chatgpt.com/c/private',null,/path or format/);
+  check('https://evil.com/diypets/?x=y',null,/query parameters/);
+  check('https://u:p@shivammahajan.com/diypets/?x=y',null,/query parameters/);
+  check(root+'?',root,/path or format/);check(root+'#',root,/path or format/);
+  ctx.location=new URL(root+'?utm_source=chatgpt.com');assert.equal(page(),null);
+  ctx.location=new URL(root);assert.equal(page(),root);
+});
