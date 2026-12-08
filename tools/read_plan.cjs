@@ -61,15 +61,16 @@ function receiptSQL(input){
   ].join('\n');
 }
 const stringArray=(x,n)=>Array.isArray(x)&&x.length<=n&&x.every(v=>typeof v==='string'&&v.length<=2000);
+const fieldMeta=f=>keys(f,['form','field','label','type'])&&Number.isInteger(f.form)&&f.form>=0&&f.form<=10&&Number.isInteger(f.field)&&f.field>=0&&f.field<40&&typeof f.label==='string'&&f.label.length<=200&&typeof f.type==='string'&&f.type.length<=30;
 function receiptKind(action,r){
-  if(!r||typeof r!=='object'||Array.isArray(r)||JSON.stringify(r).length>12000)return 'invalid_result';
-  if(Object.hasOwn(r,'status')&&r.status!=='ready')return 'blocked';
+  if(!r||typeof r!=='object'||Array.isArray(r)||Buffer.byteLength(JSON.stringify(r),'utf8')>12000)return 'invalid_result';
+  if(Object.hasOwn(r,'status')&&!(action==='inspect_fields'&&['ready','unsupported_fields','no_eligible_fields'].includes(r.status)))return 'blocked';
   const ok=action==='read_title'?keys(r,['title'])&&typeof r.title==='string':
     action==='read_headings'?keys(r,['headings'])&&stringArray(r.headings,20):
     action==='read_links'?keys(r,['links'])&&stringArray(r.links,40):
-    action==='read_page'?Array.isArray(r.text)&&stringArray(r.text,25):
+    action==='read_page'?keys(r,['text'])&&stringArray(r.text,25):
     action==='inspect_forms'?keys(r,['forms'])&&Array.isArray(r.forms)&&r.forms.length<=10&&r.forms.every(f=>keys(f,['fields'])&&stringArray(f.fields,40)):
-    action==='inspect_fields'?Array.isArray(r.fields)&&r.fields.length<=40:false;
+    action==='inspect_fields'?keys(r,['status','fields','forms','nativeControls'])&&Array.isArray(r.fields)&&r.fields.length<=40&&r.fields.every(fieldMeta)&&Number.isInteger(r.forms)&&r.forms>=0&&r.forms<=100&&Number.isInteger(r.nativeControls)&&r.nativeControls>=0&&r.nativeControls<=500:false;
   return ok?'received':'invalid_result';
 }
 function reconcile(input,rows){
