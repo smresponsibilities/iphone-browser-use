@@ -1,0 +1,22 @@
+# Changelog
+
+## 0.3.0
+
+- Select from queued commands for the current page.
+- Cancel or minimize a preview without sending it.
+- Deduplicate link origins and reject changed previews before approval.
+- Keep the v0.2 database schema.
+- Unit tests pass locally; physical iPhone testing pending.
+
+## 0.2.0
+
+- Reusable, expiring command queue.
+- Public-page title, heading, link and form-type inspection.
+- Approval-based navigation to an exact allowlisted URL.
+- Verified a link-reading round trip on a physical iPhone.
+
+## 0.1.x
+
+- Initial Userscripts panel and one-time title command.
+- Fixed Safari initialization and approval-button issues.
+- Verified a page-title round trip through Supabase on a physical iPhone.

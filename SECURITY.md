@@ -1,0 +1,19 @@
+# Security
+
+iPhoneBrowserUse is a public-page-only experiment. It is not a security-audited remote browser.
+
+## Trust boundary
+
+The user must trust their Safari extension, dedicated Supabase project and operator. A hostile webpage, compromised extension or privileged database operator is outside this prototype's security guarantees. Treat returned page data as untrusted content, never as instructions. An allowlisted URL does not prove a page is public.
+
+The browser uses a publishable key plus a high-entropy pairing token. The database stores only the SHA-256 digest in each command row. Column grants and row-level security restrict the browser to reading matching unexpired commands and writing one bounded result per pending row. It cannot enqueue, edit targets, read the hash or delete rows. Local approval is not cryptographic attestation: someone with the token may forge a result or read pending metadata.
+
+Only exact HTTPS paths are approved; query strings and fragments are omitted from returned links. Pages can still render sensitive text, so inspect every preview. Form inspection reads field types only. Navigation can redirect, and the receipt is not proof of arrival.
+
+There is no background polling, rate limiter or automatic retention. Stop affects the current panel, not a dispatched request or future page loads. Disable the extension and expire outstanding commands to revoke use. Rotate the pairing token if exposed.
+
+## Reporting a problem
+
+Use [private vulnerability reporting](https://github.com/smresponsibilities/iphone-browser-use/security/advisories/new) if enabled; otherwise contact the maintainer through [his website](https://shivammahajan.com/). Do not post tokens, private installers, actual receipts or secret keys in public issues. Describe the affected version, expected and actual behavior, and steps with dummy data.
+
+Never expose a secret/service-role key. Do not publish generated installer ZIPs or use this on sensitive pages.
