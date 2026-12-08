@@ -4,7 +4,7 @@ Let ChatGPT read approved pages in your real iPhone Safari browser. No Mac, PC, 
 
 I started this because I wanted to submit and verify project listings from my iPhone without paying a browser automation provider. The first working version sent a page title from Safari back to ChatGPT through Supabase. The next one returned links from the same page.
 
-**Status:** experimental, approval-based browser bridge. Reading page titles and links has been tested on a physical iPhone. Clicking website controls, filling forms and submitting them are not implemented.
+**Status:** experimental, approval-based browser bridge. Reading page titles and links has been tested on a physical iPhone. v0.4 adds an experimental one-field draft insertion workflow for approved public project-listing pages. No automatic clicking or submission. v0.4 has not yet been tested on a physical iPhone.
 
 ## How it works
 
@@ -31,9 +31,12 @@ Safari stays on your phone. Supabase holds short-lived commands and their result
 | `read_headings` | A bounded list of headings |
 | `read_links` | Approved URLs or external link origins |
 | `inspect_forms` | Types of form fields, not their values |
+| `read_page` | Up to 25 bounded visible public text blocks |
+| `inspect_fields` | Labels and positions of eligible project metadata fields |
+| `fill_field` | One explicitly approved draft in an empty field; no input/change events or submit |
 | `navigate` | Approval receipt for an exact approved destination |
 
-v0.3 adds a command selector, preview cancellation, a minimized panel and a second check before sending data. The v0.3 build has local unit tests; its physical-device test is pending. Navigation approval does not prove the destination loaded.
+v0.4 preserves command selection, cancellation and preview rechecks. It uses a new table so existing v0.2/v0.3 installs do not lose their receipts. Navigation approval does not prove the destination loaded.
 
 ## Set up on an iPhone
 
@@ -58,19 +61,19 @@ python3 tools/build.py
 
 The builder generates a random pairing token and writes the private files to `private-build/`. Review the exact URL allowlist in the script and SQL. Keep the installer private. The hash is used when queuing commands; the raw token remains in the generated script.
 
-For a new installation, apply `private-build/setup.sql` once. If upgrading an existing compatible v0.2 deployment to v0.3, do not rerun the schema. Rebuild using the same approved URLs and pairing configuration, or rotate the token and enqueue new commands.
+For a new installation, apply `private-build/setup.sql` once. If upgrading from v0.2/v0.3, apply the v0.4 setup SQL once: it creates a new table and leaves the old one alone. Generate a new pairing token, install the new script and queue commands in the new table.
 
 ### Your first command
 
 In the SQL editor or authorized integration, replace the example values with the generated hash and an approved URL.
 
 ```sql
-insert into public.safari_commands (pairing_hash, action, target)
+insert into public.safari_commands_v04 (pairing_hash, action, target)
 values ('YOUR_SHA256_HASH', 'read_title', 'https://example.org/')
 returning id, expires_at;
 
 select id, action, target, result, expires_at
-from public.safari_commands
+from public.safari_commands_v04
 order by created_at desc limit 10;
 ```
 
@@ -87,7 +90,7 @@ Commands expire in 30 minutes by default. The maximum is one hour. A command is 
 
 ## Privacy and limits
 
-Only use deliberately approved public pages. Never enable this on mail, payment, account, login or other sensitive pages. Every result requires an on-device approval; no arbitrary JavaScript, automatic clicks, credential access or form submissions are supported. Safari must be open. The script cannot guarantee that a URL is public merely because it is allowlisted; review each preview. See [SECURITY.md](SECURITY.md) for the actual trust boundary.
+Only use deliberately approved public pages. Never enable this on mail, payment, account, login or other sensitive pages. Every result requires an on-device approval; no arbitrary JavaScript, automatic clicks, credential access or automatic form submissions are supported. Field insertion is experimental: sites may observe value changes and some frameworks require manual typing. Only approve a draft on a deliberately approved project-listing page; review it and submit yourself. Safari must be open. The script cannot guarantee that a URL is public merely because it is allowlisted; review each preview. See [SECURITY.md](SECURITY.md) for the actual trust boundary.
 
 No separate browser API fee was needed for the prototype. Supabase free-tier eligibility and ChatGPT access limits still apply. This is not a claim of unlimited free usage or support for every LLM app.
 
@@ -107,3 +110,19 @@ The checked-in tests exercise the command validator, URL handling, expiry, repla
 Built as a practical experiment in using an existing AI chat subscription with the browser already on my phone. If you try it, please report your iOS version, the command type and what happened, without sharing your private pairing token or live receipts.
 
 MIT licensed. Independent project; not affiliated with Apple, OpenAI or Supabase.
+
+## Example: prepare a project listing
+
+Choose a specific public submission URL in the installer, not an entire website or any login/account page. Queue `read_page` to read instructions and `inspect_fields` to find eligible fields. Both require a preview and a tap on the phone.
+
+After reviewing the field metadata, queue one draft. The example below is illustrative: use the exact form index, field index, label and type returned by your own inspection. Never put passwords, contact details, payment information or other sensitive data in a command.
+
+```sql
+insert into public.safari_commands_v04 (pairing_hash, action, target, payload)
+values ('YOUR_SHA256_HASH', 'fill_field', 'https://example.org/',
+        '{"form":0,"field":0,"label":"Project website","type":"url","text":"https://example.org/"}'::jsonb);
+```
+
+Review **Approve and insert text (no submit)**. The bridge will only write to the exact eligible empty field. A database receipt records approval, not successful insertion. Inspect Safari to verify the text. If the form framework ignores the value, type or paste manually. Submit using the website's own button after review. Do not use this workflow for mass submissions or to circumvent site rules.
+
+For navigation, set `payload` to `{"from":"https://example.org/"}` with the exact current approved page and use the approved destination as `target`. Other read commands use the default empty payload.

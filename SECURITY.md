@@ -17,3 +17,7 @@ There is no background polling, rate limiter or automatic retention. Stop affect
 Use [private vulnerability reporting](https://github.com/smresponsibilities/iphone-browser-use/security/advisories/new) if enabled; otherwise contact the maintainer through [his website](https://shivammahajan.com/). Do not post tokens, private installers, actual receipts or secret keys in public issues. Describe the affected version, expected and actual behavior, and steps with dummy data.
 
 Never expose a secret/service-role key. Do not publish generated installer ZIPs or use this on sensitive pages.
+
+## v0.4 draft insertion
+
+The separate `safari_commands_v04` table exposes bounded command payloads only to a paired device. Do not store secrets in payloads. The script restricts insertion to explicitly labelled project metadata text, URL and textarea fields, blocks login-like forms, requires an empty visible field and rechecks the same DOM node after claiming the receipt. It uses the native value setter without dispatching input/change events or submitting. Sites can nevertheless observe DOM state; this is not a guarantee against site-side autosave. A receipt is approval only, not evidence that the draft was inserted. Use only specific public listing pages you trust. No remote arbitrary selectors, script execution, generic click or submit action is provided.

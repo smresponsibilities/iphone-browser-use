@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0
+
+- Bounded public-page text and labelled project-field inspection.
+- Explicit approval to insert one draft into an empty eligible field; no automatic submission.
+- Navigation bound to the exact current approved page.
+- Separate v0.4 relay table preserves earlier installations.
+- Adds regression tests for malformed payloads, replaced fields, login forms and bounded text. Physical iPhone validation pending.
+
 ## 0.3.0
 
 - Select from queued commands for the current page.
