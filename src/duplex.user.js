@@ -169,8 +169,8 @@
     if(state!=='ready'){if(isDraft(cmd))throw new Error('Page requires manual attention. No draft inserted.');return {status:state};}
     switch(cmd.action) {
       case 'read_title': return {title:clean(doc.title)};
-      case 'read_headings': return {headings:[...doc.querySelectorAll('main h1,main h2,main h3,body > h1,body > h2')].filter(e=>visible(e,doc)&&!e.closest('form,[contenteditable],[hidden],dialog,[role="dialog"]')).slice(0,20).map(e=>clean(e.textContent))};
-      case 'read_links': return {links:[...new Set([...doc.querySelectorAll('main a[href],body > a[href]')].slice(0,150).map(a=>linkOrigin(a.getAttribute('href'),current)).filter(Boolean))].slice(0,40)};
+      case 'read_headings': return {headings:[...doc.querySelectorAll('main h1,main h2,main h3,body > h1,body > h2')].filter(e=>visible(e,doc)&&!e.closest('form,nav,aside,[contenteditable],[hidden],dialog,[role="dialog"]')&&!e.querySelector('input,textarea,select,[contenteditable],[hidden],[aria-hidden="true"]')).slice(0,20).map(e=>clean(e.innerText)).filter(Boolean)};
+      case 'read_links': return {links:[...new Set([...doc.querySelectorAll('main a[href],body > a[href]')].slice(0,150).filter(a=>visible(a,doc)&&!a.closest('form,nav,aside,[contenteditable],dialog,[role="dialog"]')).map(a=>linkOrigin(a.getAttribute('href'),current)).filter(Boolean))].slice(0,40)};
       case 'inspect_forms': return {forms:[...doc.forms].slice(0,10).map(f=>({fields:[...f.elements].slice(0,40).map(e=>String(e.type||'').toLowerCase()).filter(t=>['text','email','url','search','tel','number','textarea','select-one','select-multiple','checkbox','radio','submit','button'].includes(t))}))};
       case 'read_page': return pageText(doc);
       case 'inspect_fields': return inspectReport(doc);
@@ -186,7 +186,8 @@
   const TOPIC='WAKE_TOPIC';
   const ROOT=API.replace(/\/safari_commands_v06$/,'');
   const AUTO=new Set(['read_title','read_headings','read_links','read_page','inspect_forms','inspect_fields']);
-  const uuid=()=>crypto.randomUUID();
+  const uuid=()=>globalThis.crypto.randomUUID();
+  const hasGM=name=>typeof GM!=='undefined'&&typeof GM[name]==='function';
   const page=()=>eligibleURL(location.href)===location.href?location.href:null;
   const knownOrigin=()=>{try{return [...ALLOWED].some(u=>new URL(u).origin===location.origin);}catch{return false;}};
   // Recovery is navigation only, never authorization to read a decorated URL.
@@ -244,14 +245,15 @@
   const headers=()=>({apikey:KEY,'x-bridge-pairing':PAIR,Accept:'application/json','Content-Type':'application/json',Prefer:'return=representation,missing=default'});
   async function api(method,path,body){
     const req=GM.xmlHttpRequest({method,url:ROOT+path,headers:headers(),timeout:12000,responseType:'text',... (body===undefined?{}:{data:JSON.stringify(body)})});
-    inFlight.add(req);
+    inFlight.add(req);let watchdog;
     try{
-      const r=await req;
+      const r=await Promise.race([req,new Promise((_,reject)=>{watchdog=setTimeout(()=>{try{req.abort?.();}catch{}reject(Error('Relay request timed out'));},15000);})]);
       if(!r||r.status<200||r.status>=300){let code='';try{const v=JSON.parse(r?.responseText||'{}').code;if(typeof v==='string'&&/^[A-Z0-9]{5,10}$/.test(v))code=' ('+v+')';}catch{}throw Error('Relay HTTP '+(r?.status??'unknown')+code);}
+      if(typeof r.responseText==='string'&&r.responseText.length>200000)throw Error('Oversized relay response');
       const data=r.responseText?JSON.parse(r.responseText):[];
       if(!Array.isArray(data))throw Error('Unexpected relay response');
       return data;
-    }finally{inFlight.delete(req);}
+    }finally{clearTimeout(watchdog);inFlight.delete(req);}
   }
   const foreground=()=>document.visibilityState==='visible';
   const valid=(e)=>!closed&&active&&e===epoch&&Date.now()<active.until&&page()===active.target&&(foreground()||active.background);
@@ -322,7 +324,7 @@
           message.textContent='Sent '+c.action+' · '+(!foreground()?'Background HTTPS':joined?'WebSocket signals':'HTTPS fallback');
         }else{
           const nodes=isDraft(c)?draftEntries(c,document).map(x=>x.entry.el):[];
-          pending={c,data:JSON.stringify(data),nodes,e};preview.textContent=JSON.stringify(data,null,2);preview.hidden=approve.hidden=skip.hidden=folded;newTab.hidden=frontTab.hidden=folded||c.action!=='navigate'||typeof GM.openInTab!=='function';
+          pending={c,data:JSON.stringify(data),nodes,e};preview.textContent=JSON.stringify(data,null,2);preview.hidden=approve.hidden=skip.hidden=folded;newTab.hidden=frontTab.hidden=folded||c.action!=='navigate'||!hasGM('openInTab');
           message.textContent='Review '+c.action+' · '+c.target;break;
         }
       }
@@ -331,7 +333,7 @@
     finally{busy=false;if(active)schedule(epoch);}
   }
   async function disconnect(reason){
-    const prior=active;if(checkpoint&&prior&&checkpoint.session_id===prior.id)checkpoint.connection='disconnected_local';epoch++;active=null;abortRequests();clearTimeout(timer);closeSocket();clearAction();draftHistory.clear();start.hidden=folded;start.disabled=false;bgLabel.hidden=folded;bg.disabled=false;stop.hidden=closeTab.hidden=sessionInfo.hidden=true;sessionInfo.textContent='';copyCheckpoint.hidden=folded||!checkpoint||typeof GM.setClipboard!=='function';message.textContent=reason;
+    const prior=active;if(checkpoint&&prior&&checkpoint.session_id===prior.id)checkpoint.connection='disconnected_local';epoch++;active=null;abortRequests();clearTimeout(timer);closeSocket();clearAction();draftHistory.clear();start.hidden=folded;start.disabled=false;bgLabel.hidden=folded;bg.disabled=false;stop.hidden=closeTab.hidden=sessionInfo.hidden=true;sessionInfo.textContent='';copyCheckpoint.hidden=folded||!checkpoint||!hasGM('setClipboard');message.textContent=reason;
     if(prior)try{await api('PATCH','/safari_sessions_v06?id=eq.'+prior.id+'&state=eq.active&select=id',{state:'closed'});}catch{}
   }
   reopen.addEventListener('click',ev=>{
@@ -341,8 +343,9 @@
   start.addEventListener('click',async ev=>{
     if(!ev.isTrusted||active||busy||closed)return;
     const blocked=connectionBlock();if(blocked){message.textContent=blocked;reopen.hidden=!cleanDestination(location.href);return;}const target=page();
-    if(typeof GM==='undefined'||typeof GM.xmlHttpRequest!=='function'){message.textContent='Userscripts network permission unavailable.';return;}
-    start.disabled=true;bg.disabled=true;busy=true;failures=0;retryAt=0;const e=++epoch,id=uuid(),background=bg.checked;
+    if(!hasGM('xmlHttpRequest')){message.textContent='Userscripts network permission unavailable.';return;}
+    let id;try{id=uuid();}catch{message.textContent='Secure browser UUID unavailable. No session created.';return;}
+    start.disabled=true;bg.disabled=true;busy=true;failures=0;retryAt=0;const e=++epoch,background=bg.checked;
     try{
       const rows=await api('POST','/safari_sessions_v06?select=id,expires_at',{id,device_id:DEVICE,target});
       if(e!==epoch||closed||page()!==target||document.visibilityState!=='visible'||rows.length!==1||rows[0].id!==id){try{await api('PATCH','/safari_sessions_v06?id=eq.'+id+'&state=eq.active&select=id',{state:'closed'});}catch{}throw Error('Session could not be opened');}
@@ -350,14 +353,14 @@
       if(!Number.isFinite(until)||until<=Date.now()||until>Date.now()+610000){try{await api('PATCH','/safari_sessions_v06?id=eq.'+id+'&state=eq.active&select=id',{state:'closed'});}catch{}throw Error('Invalid session expiry');}
       if(e!==epoch||closed||page()!==target||!foreground()){try{await api('PATCH','/safari_sessions_v06?id=eq.'+id+'&state=eq.active&select=id',{state:'closed'});}catch{}throw Error('Session could not be opened');}
       ALLOWED.add(target);active={id,target,until,background};checkpoint={version:'0.7.2',session_id:id,target,expires_at:new Date(until).toISOString(),background_reads:background,connection:'connected',last_command_id:null,last_action:null,last_status:null};
-      start.hidden=true;bgLabel.hidden=true;reopen.hidden=true;stop.hidden=false;closeTab.hidden=folded||typeof GM.closeTab!=='function';sessionInfo.textContent='Session '+id+' · '+(background?'hidden reads allowed':'foreground only');sessionInfo.hidden=folded;copyCheckpoint.hidden=folded||typeof GM.setClipboard!=='function';message.textContent='Connected. Send commands from ChatGPT; public reads are automatic.';
+      start.hidden=true;bgLabel.hidden=true;reopen.hidden=true;stop.hidden=false;closeTab.hidden=folded||!hasGM('closeTab');sessionInfo.textContent='Session '+id+' · '+(background?'hidden reads allowed':'foreground only');sessionInfo.hidden=folded;copyCheckpoint.hidden=folded||!hasGM('setClipboard');message.textContent='Connected. Send commands from ChatGPT; public reads are automatic.';
       connectSocket(e);
     }catch(err){if(e===epoch){active=null;closeSocket();message.textContent='Connect failed: '+clean(err.message)+ (/\(23503\)/.test(err.message)?'. Exact URL or device registration was not found.':'. No session established; retry only on the approved public page.');}}
     finally{busy=false;start.disabled=false;if(!active)bg.disabled=false;if(valid(e))schedule(e,0);}
   });
   async function approveAction(ev,asTab=false,backgroundTab=true){
     if(!ev.isTrusted||busy||!pending||folded||!foreground())return;
-    if(asTab&&(pending.c.action!=='navigate'||typeof GM.openInTab!=='function'))return;
+    if(asTab&&(pending.c.action!=='navigate'||!hasGM('openInTab')))return;
     const p=pending,e=p.e;if(!interactive(e)||!validate(p.c,active.target)){clearAction();if(active)schedule(epoch,0);return;}
     busy=true;approve.disabled=newTab.disabled=frontTab.disabled=skip.disabled=true;let claimed=false;
     try{
@@ -384,14 +387,14 @@
     if(!ev.isTrusted||busy||!pending||folded||!foreground())return;const p=pending;busy=true;try{await receipt(p.e,p.c,{status:'declined'});}catch{}finally{busy=false;clearAction();if(active)schedule(epoch,0);}
   });
   copyCheckpoint.addEventListener('click',async ev=>{
-    if(!ev.isTrusted||folded||!foreground()||!checkpoint||typeof GM.setClipboard!=='function')return;
+    if(!ev.isTrusted||folded||!foreground()||!checkpoint||!hasGM('setClipboard'))return;
     try{const ok=await GM.setClipboard(JSON.stringify(checkpoint,null,2),'text/plain');if(ok===false)throw Error('Clipboard denied');message.textContent='Checkpoint copied. Paste in a new chat to reconcile existing receipts; no consent is transferred.';}
     catch{message.textContent='Could not copy checkpoint. Record the session UUID manually.';}
   });
   stop.addEventListener('click',ev=>{if(ev.isTrusted)disconnect('Disconnected.');});
   // Only close the calling tab, with local consent. Never accept a remote tab ID.
   closeTab.addEventListener('click',async ev=>{
-    if(!ev.isTrusted||busy||folded||!interactive(epoch)||typeof GM.closeTab!=='function')return;
+    if(!ev.isTrusted||busy||folded||!interactive(epoch)||!hasGM('closeTab'))return;
     if(!window.confirm('Disconnect and close this Safari tab? Unsaved changes may be lost.'))return;
     if(!interactive(epoch))return;
     const target=active.target;busy=true;
@@ -399,7 +402,7 @@
     catch{message.textContent='Disconnected. Close this tab manually.';}
     finally{busy=false;}
   });
-  fold.addEventListener('click',ev=>{if(!ev.isTrusted)return;folded=!folded;message.hidden=folded;preview.hidden=folded||!pending;approve.hidden=skip.hidden=folded||!pending;newTab.hidden=frontTab.hidden=folded||!pending||pending.c.action!=='navigate'||typeof GM.openInTab!=='function';sessionInfo.hidden=folded||!active;copyCheckpoint.hidden=folded||!checkpoint||typeof GM.setClipboard!=='function';closeTab.hidden=folded||!active||typeof GM.closeTab!=='function';bgLabel.hidden=folded||!!active;start.hidden=folded||!!active;reopen.hidden=folded||!!active||!cleanDestination(location.href);stop.hidden=!active;fold.textContent=folded?'Open bridge':'Minimize';});
+  fold.addEventListener('click',ev=>{if(!ev.isTrusted)return;folded=!folded;message.hidden=folded;preview.hidden=folded||!pending;approve.hidden=skip.hidden=folded||!pending;newTab.hidden=frontTab.hidden=folded||!pending||pending.c.action!=='navigate'||!hasGM('openInTab');sessionInfo.hidden=folded||!active;copyCheckpoint.hidden=folded||!checkpoint||!hasGM('setClipboard');closeTab.hidden=folded||!active||!hasGM('closeTab');bgLabel.hidden=folded||!!active;start.hidden=folded||!!active;reopen.hidden=folded||!!active||!cleanDestination(location.href);stop.hidden=!active;fold.textContent=folded?'Open bridge':'Minimize';});
   document.addEventListener('visibilitychange',()=>{
     if(!active)return;
     if(document.visibilityState!=='visible'){clearTimeout(timer);closeSocket();clearAction();epoch++;abortRequests();message.textContent=active.background?'Background public reads enabled; iOS may suspend this tab.':'Paused while Safari is hidden.';if(active.background)schedule(epoch,15000);}
