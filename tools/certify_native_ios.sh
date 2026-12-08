@@ -28,12 +28,14 @@ python3 - "$app" "$root/native" <<'PY'
 import pathlib,sys,plistlib,hashlib
 app,source=map(pathlib.Path,sys.argv[1:])
 info=plistlib.loads((app/'Info.plist').read_bytes())
-assert info['CFBundleIdentifier']=='com.shivammahajan.iphonebrowseruse.tabs', info['CFBundleIdentifier']
+assert info['CFBundleIdentifier'] in {'com.shivammahajan.iphonebrowseruse.tabs','com.shivammahajan.iphonebrowseruse.BridgeTabs'}, info['CFBundleIdentifier']
+print('PASS containing app identifier',info['CFBundleIdentifier'])
 extensions=list((app/'PlugIns').glob('*.appex'))
 assert len(extensions)==1,extensions
 ext=extensions[0]
 ei=plistlib.loads((ext/'Info.plist').read_bytes())
 assert ei['NSExtension']['NSExtensionPointIdentifier']=='com.apple.Safari.web-extension'
+assert ei['CFBundleIdentifier'].startswith(info['CFBundleIdentifier']+'.'),ei['CFBundleIdentifier']
 for p in sorted(source.iterdir()):
     if not p.is_file(): continue
     matches=list(ext.rglob(p.name))
@@ -42,6 +44,8 @@ for p in sorted(source.iterdir()):
     print('PASS embedded resource',p.name)
 print('PASS iOS app and embedded Safari extension bundle')
 PY
+bundle_id="$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")"
+printf '%s\n' "$bundle_id" > "$out/bundle-id.txt"
 xcrun simctl list devices available -j > "$out/devices.json"
 udid="$(python3 - "$out/devices.json" <<'PY'
 import json,sys,re
@@ -58,9 +62,12 @@ trap 'xcrun simctl shutdown "$udid" || true' EXIT
 xcrun simctl boot "$udid" || test "$(xcrun simctl list devices | grep "$udid" | grep -c Booted)" -gt 0
 xcrun simctl bootstatus "$udid" -b
 xcrun simctl install "$udid" "$app"
-xcrun simctl launch "$udid" com.shivammahajan.iphonebrowseruse.tabs | tee "$out/launch.txt"
+xcrun simctl launch "$udid" "$bundle_id" | tee "$out/launch.txt"
 sleep 3
-xcrun simctl spawn "$udid" launchctl list | grep -F com.shivammahajan.iphonebrowseruse.tabs > "$out/process.txt"
+pid="$(awk -v id="$bundle_id:" '$1==id && $2 ~ /^[0-9]+$/ {print $2}' "$out/launch.txt")"
+test -n "$pid"
+# Validate the running app identity and PID, not just a successful launch return.
+xcrun simctl spawn "$udid" launchctl list | awk -v id="$bundle_id" -v pid="$pid" '$1==pid && index($3,id)>0 {print; found=1} END {if(!found)exit 1}' > "$out/process.txt"
 xcrun simctl io "$udid" screenshot "$out/containing-app.png"
 # Evidence is the containing app, NOT proof the extension is enabled or tab APIs work.
 ditto -c -k --keepParent "$app" "$out/simulator-app.zip"
