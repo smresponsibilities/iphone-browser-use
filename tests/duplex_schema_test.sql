@@ -31,5 +31,19 @@ update public.safari_commands_v06 set outcome='{"status":"done"}' where id='5555
 update public.safari_sessions_v06 set state='closed' where id='33333333-3333-4333-8333-333333333333';
 if(select count(id) from public.safari_commands_v06)<>0 then raise exception 'closed session visible';end if;
 end $$;
+-- A second independently consented tab can use the same approved URL.
+insert into public.safari_sessions_v06(id,device_id,target) values
+('77777777-7777-4777-8777-777777777777','11111111-1111-4111-8111-111111111111','https://example.org/');
+reset role;
+insert into public.safari_commands_v06(id,session_id,action,target) values
+('88888888-8888-4888-8888-888888888888','77777777-7777-4777-8777-777777777777','read_title','https://example.org/');
+set local role anon;
+do $ begin
+if (select count(id) from public.safari_commands_v06 where session_id='33333333-3333-4333-8333-333333333333')<>0 then raise exception 'closed tab leaked';end if;
+if (select count(id) from public.safari_commands_v06 where session_id='77777777-7777-4777-8777-777777777777')<>1 then raise exception 'second tab unavailable';end if;
+end $;
+reset role;
+\ir ../sql/recovery.sql
+select 'PASS second same-URL session, closed-session routing and recovery inventory';
 rollback;
 select 'PASS v06 device isolation, exact target, one-time receipts and revocation';
