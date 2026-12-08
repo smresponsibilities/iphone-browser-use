@@ -1,0 +1,20 @@
+{
+  "manifest_version": 3,
+  "name": "iPhoneBrowserUse Tabs (experimental)",
+  "version": "0.1.0",
+  "description": "Locally manage only tabs opened for approved public pages. No relay or page-content access.",
+  "host_permissions": [
+    "https://shivammahajan.com/*"
+  ],
+  "background": {
+    "scripts": [
+      "broker.js",
+      "background.js"
+    ],
+    "persistent": false
+  },
+  "action": {
+    "default_title": "Approved tabs",
+    "default_popup": "popup.html"
+  }
+}
