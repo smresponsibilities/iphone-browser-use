@@ -1,9 +1,9 @@
 name: Native tab prototype
 on:
   push:
-    paths: ['native/**','tools/certify_native_ios.sh','tests/native_tabs.test.cjs','.github/workflows/native-tabs.yml']
+    paths: ['native/**','tools/certify_native_ios.sh','tests/native_tabs.test.cjs','tests/native_popup.cjs','.github/workflows/native-tabs.yml']
   pull_request:
-    paths: ['native/**','tools/certify_native_ios.sh','tests/native_tabs.test.cjs','.github/workflows/native-tabs.yml']
+    paths: ['native/**','tools/certify_native_ios.sh','tests/native_tabs.test.cjs','tests/native_popup.cjs','.github/workflows/native-tabs.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -20,10 +20,14 @@ jobs:
           node --check native/background.js
           node --check native/popup.js
           node --test tests/native_tabs.test.cjs
+      - run: npm install --no-save --ignore-scripts --package-lock=false playwright-core@1.55.0
+      - run: mkdir -p build && node tests/native_popup.cjs
       - uses: actions/upload-artifact@v4
         with:
           name: native-extension-prototype
-          path: native/
+          path: |
+            native/
+            build/native-popup.png
           retention-days: 7
 
   ios-simulator:
