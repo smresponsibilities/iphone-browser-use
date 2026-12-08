@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.7.1 (experimental)
+
+- Opt-in hidden public reads, filter the queue before limiting results, and keep writes/navigation foreground-only.
+- Open approved destinations in foreground or background tabs; local confirmation to disconnect and close only the calling tab.
+- Session IDs, bounded operator inventory, and recovery guidance. No arbitrary browser tab access.
+- The v0.6-series physical DIYPets read round trip returned three receipts; new v0.7 behavior awaits physical validation.
+
+## 0.6.3
+
+- Explicit clean-URL recovery for tracking parameters, fragments and approved index/trailing slash variants.
+- Separate startup errors and private ChatGPT host exclusion.
+
+
 ## 0.6.1
 
 - Fix expired action blocking, socket join timeout, missing heartbeat replies, navigation disconnect race and unconfirmed outcomes.
